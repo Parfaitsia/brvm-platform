@@ -134,3 +134,7 @@ frontend/coverage/
 .DS_Store
 Thumbs.db
 desktop.ini
+# Scripts temporaires de debug (à la racine uniquement)
+/test_*.py
+/debug_*.py
+/save_*.py

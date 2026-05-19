@@ -5,10 +5,6 @@ Stratégie :
 - Playwright headless (la page utilise JS pour charger le tableau)
 - Parse via BeautifulSoup une fois le DOM chargé
 - Validation Pydantic stricte
-
-⚠️ La structure HTML de BRVM peut changer : ce scraper expose des constantes
-qu'on pourra ajuster sans toucher à la logique. Si BRVM bloque, on bascule
-sur SikaScraper (cf. validator croisé).
 """
 
 from __future__ import annotations
@@ -29,9 +25,8 @@ logger = get_logger(__name__)
 BRVM_PRICES_URL = "https://www.brvm.org/fr/cours-actions/0"
 DEFAULT_TIMEOUT_MS = 30_000
 
-# Sélecteurs DOM — à ajuster si BRVM change sa page
-TABLE_SELECTOR = "table.cours_actions_jour, table#datatable, table.views-table"
-ROW_SELECTOR = "tbody tr"
+# Sélecteur DOM — structure BRVM 2026
+TABLE_SELECTOR = "div.table-responsive table.table.table-hover.table-striped"
 
 
 def _parse_decimal(text: str) -> Decimal | None:
@@ -81,11 +76,11 @@ class BRVMScraper(BaseScraper):
     async def _fetch_html(self) -> str:
         """Lance Playwright et récupère le HTML rendu."""
         try:
-            # Import à la volée : Playwright n'est pas obligatoire pour le worker minimal
             from playwright.async_api import async_playwright  # type: ignore[import-not-found]
         except ImportError as exc:
             raise ScraperError(
-                "Playwright non installé. Installer avec : pip install playwright && playwright install chromium"
+                "Playwright non installé. Installer avec : pip install playwright "
+                "&& playwright install chromium"
             ) from exc
 
         async with async_playwright() as p:
@@ -96,10 +91,9 @@ class BRVMScraper(BaseScraper):
             try:
                 self._log.info("brvm_navigate", url=self.url)
                 await page.goto(self.url, timeout=DEFAULT_TIMEOUT_MS, wait_until="networkidle")
-                # Attente explicite du tableau
                 await page.wait_for_selector(TABLE_SELECTOR, timeout=DEFAULT_TIMEOUT_MS)
-                # Petit délai pour finalisation du JS
-                await asyncio.sleep(1.0)
+                # Petit délai pour finalisation du JS / pagination
+                await asyncio.sleep(1.5)
                 html = await page.content()
                 return html
             except Exception as exc:
@@ -109,13 +103,13 @@ class BRVMScraper(BaseScraper):
                 await browser.close()
 
     def parse(self, html: str, trade_date: date) -> list[PriceData]:
-        """Parse le HTML — méthode séparée pour faciliter les tests avec fixtures."""
+        """Parse le HTML BRVM — méthode séparée pour faciliter les tests."""
         soup = BeautifulSoup(html, "lxml")
         table = soup.select_one(TABLE_SELECTOR)
         if table is None:
             raise ParseError("Tableau de cotation introuvable dans la page BRVM")
 
-        rows = table.select(ROW_SELECTOR)
+        rows = table.select("tbody tr")
         if not rows:
             raise ParseError("Aucune ligne dans le tableau BRVM")
 
@@ -124,26 +118,24 @@ class BRVMScraper(BaseScraper):
 
         for row in rows:
             cells = [c.get_text(strip=True) for c in row.find_all("td")]
-            if len(cells) < 5:
+            if len(cells) < 6:
                 skipped += 1
                 continue
 
             try:
-                # Schéma BRVM typique :
-                # [Symbole, Volume, Cours veille, Cours ouverture, Cours plus haut,
-                #  Cours plus bas, Cours clôture, Variation %]
-                # On reste robuste aux variations en cherchant par position défensive.
+                # Structure BRVM 2026 :
+                # [0] Symbole, [1] Nom complet, [2] Volume,
+                # [3] Cours veille, [4] Cours ouverture, [5] Cours cloture,
+                # [6] Variation %
                 ticker = cells[0].upper().strip()
-                if not ticker or len(ticker) > 10:
+                if not ticker or len(ticker) > 10 or not ticker.isalnum():
                     skipped += 1
                     continue
 
-                volume = _parse_int(cells[1]) or 0
-                previous_close = _parse_decimal(cells[2]) if len(cells) > 2 else None
-                open_price = _parse_decimal(cells[3]) if len(cells) > 3 else None
-                high_price = _parse_decimal(cells[4]) if len(cells) > 4 else None
-                low_price = _parse_decimal(cells[5]) if len(cells) > 5 else None
-                close_price = _parse_decimal(cells[6]) if len(cells) > 6 else None
+                volume = _parse_int(cells[2]) or 0
+                previous_close = _parse_decimal(cells[3])
+                open_price = _parse_decimal(cells[4])
+                close_price = _parse_decimal(cells[5])
 
                 if close_price is None or close_price <= 0:
                     skipped += 1
@@ -153,13 +145,16 @@ class BRVMScraper(BaseScraper):
                     ticker=ticker,
                     trade_date=trade_date,
                     open_price=open_price,
-                    high_price=high_price,
-                    low_price=low_price,
+                    high_price=None,   # non fourni par BRVM dans cette vue
+                    low_price=None,
                     close_price=close_price,
                     previous_close=previous_close,
                     volume=volume,
                     source=DataSource.BRVM,
-                    raw_payload={"cells": cells, "parsed_at": datetime.now(UTC).isoformat()},
+                    raw_payload={
+                        "cells": cells,
+                        "parsed_at": datetime.now(UTC).isoformat(),
+                    },
                 )
                 items.append(price)
             except (ValueError, IndexError, KeyError) as exc:
