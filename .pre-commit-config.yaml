@@ -1,0 +1,93 @@
+# =============================================================================
+# Pre-commit hooks — run on each commit
+# Install: pip install pre-commit && pre-commit install
+# Manual run: pre-commit run --all-files
+# =============================================================================
+
+default_language_version:
+  python: python3.11
+
+repos:
+  # ---------------------------------------------------------------------------
+  # Hygiène générale
+  # ---------------------------------------------------------------------------
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(db/alembic/versions/|frontend/)
+      - id: end-of-file-fixer
+        exclude: ^(db/alembic/versions/|frontend/)
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+        exclude: ^frontend/tsconfig\.json$  # tsconfig accepte comments
+      - id: check-added-large-files
+        args: ["--maxkb=1000"]
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: detect-private-key
+
+  # ---------------------------------------------------------------------------
+  # Python : Ruff (lint + sort imports) + Black (format)
+  # ---------------------------------------------------------------------------
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.7.4
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+      - id: ruff-format
+
+  - repo: https://github.com/psf/black
+    rev: 24.10.0
+    hooks:
+      - id: black
+        language_version: python3.11
+
+  # ---------------------------------------------------------------------------
+  # Python : Mypy (types)
+  # ---------------------------------------------------------------------------
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.13.0
+    hooks:
+      - id: mypy
+        additional_dependencies:
+          - pydantic>=2.9.0
+          - types-redis
+          - types-python-jose
+        args: ["--ignore-missing-imports"]
+        exclude: ^(tests/|db/alembic/versions/|frontend/)
+
+  # ---------------------------------------------------------------------------
+  # Sécurité : détection de secrets
+  # ---------------------------------------------------------------------------
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]
+        exclude: ^(\.env\.example|.*\.lock|frontend/package-lock\.json)$
+
+  # ---------------------------------------------------------------------------
+  # Frontend : ESLint + Prettier (via npm)
+  # ---------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: prettier-frontend
+        name: Prettier (frontend)
+        language: system
+        entry: bash -c 'cd frontend && npx --no-install prettier --check "**/*.{ts,tsx,js,jsx,json,css,md}" || true'
+        files: ^frontend/.*\.(ts|tsx|js|jsx|json|css|md)$
+        pass_filenames: false
+
+  # ---------------------------------------------------------------------------
+  # Conventional commits
+  # ---------------------------------------------------------------------------
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v3.6.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+        args: []

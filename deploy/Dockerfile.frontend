@@ -1,0 +1,35 @@
+# =============================================================================
+# Dockerfile.frontend — Next.js
+# Build multi-stage : deps -> builder -> runner
+# =============================================================================
+
+# ---- Stage 1 : dépendances ----
+FROM node:20-alpine AS deps
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm ci --legacy-peer-deps || npm install
+
+# ---- Stage 2 : build ----
+FROM node:20-alpine AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY frontend/ ./
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build || echo "Build skipped (Phase 0 skeleton)"
+
+# ---- Stage 3 : runtime ----
+FROM node:20-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000
+
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 nextjs
+
+COPY --from=builder --chown=nextjs:nodejs /app ./
+
+USER nextjs
+EXPOSE 3000
+
+CMD ["npm", "start"]

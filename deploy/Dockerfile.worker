@@ -1,0 +1,24 @@
+# =============================================================================
+# Dockerfile.worker — Worker Prefect + Playwright + ML
+# Build : docker compose build worker
+# =============================================================================
+FROM mcr.microsoft.com/playwright/python:v1.48.0-jammy AS base
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Deps Python — toutes les options en mode worker
+COPY pyproject.toml ./
+RUN pip install --upgrade pip && \
+    pip install -e ".[ml,scraping,nlp,llm,backtest,orchestration]"
+
+# Code applicatif
+COPY app ./app
+COPY db ./db
+COPY alembic.ini ./
+
+# Le worker démarre via une commande explicite dans docker-compose.yml
+CMD ["python", "-m", "app.jobs.worker"]
