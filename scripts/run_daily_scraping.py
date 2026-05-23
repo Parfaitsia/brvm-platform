@@ -10,6 +10,7 @@ from app.repositories.prices import PriceRepository
 from app.scrapers.brvm import BRVMScraper
 from app.scrapers.sika import SikaScraper
 from app.services.cross_validation import cross_validate
+from app.services.price_merge import merge_prices
 
 configure_logging()
 logger = get_logger("daily_scraping")
@@ -38,6 +39,7 @@ async def run() -> int:
         logger.error("sika_failed", error=str(exc))
 
     # 3. Choix de la source + validation croisee
+   # 3. Choix de la source + validation croisee + fusion high/low
     if brvm_prices and sika_prices:
         report = cross_validate(primary=brvm_prices, secondary=sika_prices)
         logger.info(
@@ -45,16 +47,14 @@ async def run() -> int:
             matched=len(report.matched_tickers),
             divergent=len(report.divergent_tickers),
         )
-        final_prices = brvm_prices
+        # Fusion : BRVM primaire enrichi avec high/low de Sika
+        final_prices = merge_prices(primary=brvm_prices, secondary=sika_prices)
     elif brvm_prices:
         final_prices = brvm_prices
         logger.warning("using_brvm_only")
     elif sika_prices:
         final_prices = sika_prices
         logger.warning("using_sika_fallback")
-    else:
-        logger.error("no_source_available")
-        raise RuntimeError("Aucune source de prix disponible")
 
     # 4. Persistance
     async with db_session() as session:
