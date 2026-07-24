@@ -1,11 +1,16 @@
-"""Backtest honnete des signaux ML.
+"""Backtest honnete des signaux ML — avec risk management ATR.
 
 REGLES ANTI-TRICHE :
-1. Predictions OUT-OF-SAMPLE : on rejoue le walk-forward, chaque prediction
-   vient d'un modele qui n'a jamais vu la periode predite.
-2. Execution a J+1 : le signal du soir s'execute au close du lendemain.
-3. Frais de courtage appliques a l'achat ET a la vente.
-4. Benchmark buy & hold pour comparaison.
+1. Predictions OUT-OF-SAMPLE (walk-forward rejoue)
+2. Execution a J+1
+3. Frais a l'achat ET a la vente
+4. Benchmark buy & hold
+
+RISK MANAGEMENT (Phase 5) :
+- Stop ATR trailing : stop = plus_haut_close_depuis_entree - k * ATR(entree)
+  Le stop monte avec le prix (verrouille les gains), jamais ne descend.
+- Mode 'fixed' : stop = prix_entree - k * ATR(entree) (statique)
+- Mode 'none' : pas de stop (comportement Phase 4)
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from app.ml.dataset import HORIZONS
 
 
 # ============================================================================
-# 1. Generation des predictions out-of-sample (rejoue le walk-forward)
+# 1. Predictions out-of-sample
 # ============================================================================
 def generate_oos_predictions(
     X: pd.DataFrame,
@@ -29,12 +34,7 @@ def generate_oos_predictions(
     horizon: str = "90d",
     n_folds: int = 5,
 ) -> pd.DataFrame:
-    """Rejoue le walk-forward et collecte les predictions de test.
-
-    Returns:
-        DataFrame : ticker, trade_date, p_down, p_flat, p_up, pred (0/1/2)
-        UNIQUEMENT sur les periodes de test (jamais vues par le modele).
-    """
+    """Rejoue le walk-forward et collecte les predictions de test."""
     embargo = HORIZONS[horizon]["days"]
     frames = []
 
@@ -58,15 +58,22 @@ def generate_oos_predictions(
 
 
 # ============================================================================
-# 2. Simulation de portefeuille
+# 2. Simulation avec stops ATR
 # ============================================================================
 @dataclass
 class BacktestParams:
-    threshold_up: float = 0.60     # conviction minimale pour acheter
-    holding_days: int = 90         # duree de detention (jours ouvres ticker)
-    fee_rate: float = 0.01         # frais par transaction (1% BRVM typique)
-    max_positions: int = 8         # positions simultanees max
-    capital: float = 10_000_000    # capital initial FCFA (10M)
+    threshold_up: float = 0.70
+    holding_days: int = 180
+    fee_rate: float = 0.01
+    max_positions: int = 8
+    capital: float = 10_000_000
+    stop_mode: str = "trailing"    # 'trailing' | 'fixed' | 'none'
+    stop_atr_mult: float = 3.0     # k : distance du stop en multiples d'ATR
+    min_stop_pct: float = 0.15     # plancher : jamais de stop plus serre que -15%
+                                   # (l'ATR BRVM est ecrase par les jours sans
+                                   # transaction -> 3xATR seul = stop trop serre)
+    cooldown_days: int = 60        # apres un stop, pas de re-entree sur le
+                                   # ticker pendant N seances (anti-churning)
 
 
 @dataclass
@@ -78,42 +85,53 @@ class Trade:
     exit_date: pd.Timestamp
     exit_price: float
     p_up: float
-    net_return: float  # apres frais
+    net_return: float
+    exit_reason: str  # 'stop' | 'horizon' | 'end_of_data'
+    days_held: int
 
 
 def simulate_portfolio(
     oos: pd.DataFrame,
     prices: pd.DataFrame,
     params: BacktestParams,
+    atr: pd.DataFrame | None = None,
 ) -> tuple[list[Trade], pd.DataFrame]:
-    """Simule la strategie : acheter les UP a forte conviction, garder N jours.
+    """Simule la strategie avec stops ATR optionnels.
 
     Args:
-        oos: predictions out-of-sample (ticker, trade_date, p_up, ...)
-        prices: DataFrame (ticker, trade_date, close) — tout l'historique
-        params: parametres de la strategie
-
-    Returns:
-        (liste des trades executes, courbe d'equite par date)
+        oos: predictions out-of-sample
+        prices: (ticker, trade_date, close) — tout l'historique
+        params: parametres strategie + risk
+        atr: (ticker, trade_date, atr_14) — requis si stop_mode != 'none'
     """
     prices = prices.copy()
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
 
-    # Index rapide : pour chaque ticker, la serie triee de (date -> close)
     by_ticker: dict[str, pd.DataFrame] = {
         t: g.sort_values("trade_date").reset_index(drop=True)
         for t, g in prices.groupby("ticker")
     }
 
-    # Candidats : signaux UP au-dessus du seuil, tries chronologiquement
+    # Index ATR : (ticker, date) -> atr_14
+    atr_lookup: dict[tuple, float] = {}
+    if atr is not None and params.stop_mode != "none":
+        a = atr.copy()
+        a["trade_date"] = pd.to_datetime(a["trade_date"])
+        atr_lookup = {
+            (r.ticker, r.trade_date): float(r.atr_14)
+            for r in a.itertuples()
+            if not pd.isna(r.atr_14)
+        }
+
     candidates = (
         oos[(oos["pred"] == 2) & (oos["p_up"] >= params.threshold_up)]
         .sort_values("trade_date")
         .reset_index(drop=True)
     )
 
-    open_positions: list[dict] = []   # {ticker, exit_date}
+    open_positions: list[dict] = []
     trades: list[Trade] = []
+    cooldown_until: dict[str, int] = {}  # ticker -> index series avant lequel on ne re-entre pas
 
     for _, sig in candidates.iterrows():
         ticker = sig["ticker"]
@@ -123,31 +141,66 @@ def simulate_portfolio(
         if series is None:
             continue
 
-        # Purge des positions arrivees a echeance avant ce signal
         open_positions = [p for p in open_positions if p["exit_date"] > sig_date]
-
-        # Deja en position sur ce ticker ? -> skip
         if any(p["ticker"] == ticker for p in open_positions):
             continue
-        # Plus de slot libre ? -> skip
         if len(open_positions) >= params.max_positions:
             continue
 
-        # Entree = premiere seance STRICTEMENT apres le signal (J+1)
         idx_entry = series["trade_date"].searchsorted(sig_date, side="right")
+        # Cooldown apres stop : evite le churning (re-entree immediate = frais)
+        if idx_entry < cooldown_until.get(ticker, -1):
+            continue
         if idx_entry >= len(series):
             continue
-        # Sortie = holding_days seances apres l'entree (ou derniere dispo)
-        idx_exit = min(idx_entry + params.holding_days, len(series) - 1)
-        if idx_exit <= idx_entry:
+        idx_max_exit = min(idx_entry + params.holding_days, len(series) - 1)
+        if idx_max_exit <= idx_entry:
             continue
 
         entry_price = float(series["close"].iloc[idx_entry])
-        exit_price = float(series["close"].iloc[idx_exit])
         entry_date = series["trade_date"].iloc[idx_entry]
-        exit_date = series["trade_date"].iloc[idx_exit]
 
-        # Rendement net : frais a l'achat ET a la vente
+        # ATR a l'entree (au jour du SIGNAL, connu au moment de la decision)
+        atr_entry = atr_lookup.get((ticker, sig_date))
+
+        # --- Parcours jour par jour pour detecter le stop ---
+        exit_idx = idx_max_exit
+        exit_reason = "horizon"
+
+        if params.stop_mode != "none":
+            # Distance de stop en % : max(k x ATR relatif, plancher).
+            # Le plancher protege contre l'ATR ecrase des titres BRVM
+            # illiquides (jours high=low=close -> ATR quasi nul).
+            atr_rel = (
+                (params.stop_atr_mult * atr_entry / entry_price)
+                if (atr_entry is not None and atr_entry > 0)
+                else 0.0
+            )
+            stop_pct = max(atr_rel, params.min_stop_pct)
+            highest = entry_price
+
+            for i in range(idx_entry + 1, idx_max_exit + 1):
+                px = float(series["close"].iloc[i])
+
+                if params.stop_mode == "trailing":
+                    highest = max(highest, px)
+                    stop_level = highest * (1 - stop_pct)
+                else:  # fixed
+                    stop_level = entry_price * (1 - stop_pct)
+
+                if px < stop_level:
+                    exit_idx = i
+                    exit_reason = "stop"
+                    break
+
+        if exit_idx == len(series) - 1 and exit_reason == "horizon":
+            # Sortie a la derniere donnee dispo (position encore ouverte en vrai)
+            if idx_entry + params.holding_days > len(series) - 1:
+                exit_reason = "end_of_data"
+
+        exit_price = float(series["close"].iloc[exit_idx])
+        exit_date = series["trade_date"].iloc[exit_idx]
+
         gross = exit_price / entry_price
         net = gross * (1 - params.fee_rate) / (1 + params.fee_rate) - 1
 
@@ -161,11 +214,14 @@ def simulate_portfolio(
                 exit_price=exit_price,
                 p_up=float(sig["p_up"]),
                 net_return=net,
+                exit_reason=exit_reason,
+                days_held=int(exit_idx - idx_entry),
             )
         )
         open_positions.append({"ticker": ticker, "exit_date": exit_date})
+        if exit_reason == "stop":
+            cooldown_until[ticker] = exit_idx + params.cooldown_days
 
-    # Courbe d'equite : notional fixe par trade = capital / max_positions
     per_trade_notional = params.capital / params.max_positions
     if trades:
         pnl = pd.DataFrame(
@@ -193,7 +249,6 @@ def compute_metrics(
     period_start: pd.Timestamp,
     period_end: pd.Timestamp,
 ) -> dict:
-    """Calcule les metriques de performance + benchmark buy & hold."""
     if not trades:
         return {"error": "aucun trade genere"}
 
@@ -204,13 +259,11 @@ def compute_metrics(
     years = max((period_end - period_start).days / 365.25, 0.1)
     cagr = (1 + total_return) ** (1 / years) - 1
 
-    # Max drawdown sur la courbe d'equite
     eq = equity["equity"].values
     peak = np.maximum.accumulate(eq)
     dd = (eq - peak) / peak
     max_dd = float(dd.min()) if len(dd) else 0.0
 
-    # Benchmark : buy & hold equipondere de l'univers sur la meme periode
     bench_rets = []
     prices = prices.copy()
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
@@ -218,18 +271,21 @@ def compute_metrics(
         g = g[(g["trade_date"] >= period_start) & (g["trade_date"] <= period_end)]
         g = g.sort_values("trade_date")
         if len(g) > 20:
-            r = float(g["close"].iloc[-1] / g["close"].iloc[0]) - 1
-            bench_rets.append(r)
+            bench_rets.append(float(g["close"].iloc[-1] / g["close"].iloc[0]) - 1)
     bench_total = float(np.mean(bench_rets)) if bench_rets else 0.0
-    # Le benchmark paie aussi les frais une fois (achat + vente finale)
     bench_total = (1 + bench_total) * (1 - params.fee_rate) / (1 + params.fee_rate) - 1
     bench_cagr = (1 + bench_total) ** (1 / years) - 1
+
+    n_stops = sum(1 for t in trades if t.exit_reason == "stop")
 
     return {
         "period": f"{period_start.date()} -> {period_end.date()} ({years:.1f} ans)",
         "n_trades": len(trades),
+        "n_stopped": n_stops,
+        "stop_rate": n_stops / len(trades),
         "win_rate": float((rets > 0).mean()),
         "avg_trade_return": float(rets.mean()),
+        "avg_days_held": float(np.mean([t.days_held for t in trades])),
         "best_trade": float(rets.max()),
         "worst_trade": float(rets.min()),
         "total_pnl_fcfa": total_pnl,
