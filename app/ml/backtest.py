@@ -58,7 +58,30 @@ def generate_oos_predictions(
 
 
 # ============================================================================
-# 2. Simulation avec stops ATR
+# 1bis. Market breadth — % de l'univers en regime BEAR chaque jour
+# ============================================================================
+def compute_market_breadth(full: pd.DataFrame) -> pd.Series:
+    """Calcule, pour chaque date, la fraction de tickers en regime BEAR.
+
+    Causal : regime_trend de chaque ticker au jour t n'utilise que <= t,
+    donc l'agregation au jour t l'est aussi.
+
+    Returns:
+        Serie indexee par trade_date, valeurs dans [0, 1].
+    """
+    df = full[["trade_date", "regime_trend"]].copy()
+    df["trade_date"] = pd.to_datetime(df["trade_date"])
+    df = df.dropna(subset=["regime_trend"])
+    if df.empty:
+        return pd.Series(dtype="float64")
+
+    df["is_bear"] = (df["regime_trend"].astype(str) == "BEAR").astype(float)
+    breadth = df.groupby("trade_date")["is_bear"].mean()
+    return breadth.sort_index()
+
+
+# ============================================================================
+# 2. Simulation avec stops ATR + filtre de regime
 # ============================================================================
 @dataclass
 class BacktestParams:
@@ -74,6 +97,9 @@ class BacktestParams:
                                    # transaction -> 3xATR seul = stop trop serre)
     cooldown_days: int = 60        # apres un stop, pas de re-entree sur le
                                    # ticker pendant N seances (anti-churning)
+    max_bear_ratio: float = 1.0    # filtre de regime : pas d'achat si la
+                                   # fraction de l'univers en BEAR depasse ce
+                                   # seuil. 1.0 = filtre desactive.
 
 
 @dataclass
@@ -95,7 +121,8 @@ def simulate_portfolio(
     prices: pd.DataFrame,
     params: BacktestParams,
     atr: pd.DataFrame | None = None,
-) -> tuple[list[Trade], pd.DataFrame]:
+    breadth: pd.Series | None = None,
+) -> tuple[list[Trade], pd.DataFrame, dict]:
     """Simule la strategie avec stops ATR optionnels.
 
     Args:
@@ -132,6 +159,7 @@ def simulate_portfolio(
     open_positions: list[dict] = []
     trades: list[Trade] = []
     cooldown_until: dict[str, int] = {}  # ticker -> index series avant lequel on ne re-entre pas
+    stats = {"blocked_by_regime": 0, "blocked_by_slots": 0, "candidates": len(candidates)}
 
     for _, sig in candidates.iterrows():
         ticker = sig["ticker"]
@@ -141,10 +169,19 @@ def simulate_portfolio(
         if series is None:
             continue
 
+        # --- FILTRE DE REGIME : pas d'achat en marche globalement baissier ---
+        if breadth is not None and params.max_bear_ratio < 1.0:
+            # Valeur du breadth a la date du signal (ou derniere connue avant)
+            idx = breadth.index.searchsorted(sig_date, side="right") - 1
+            if idx >= 0 and float(breadth.iloc[idx]) > params.max_bear_ratio:
+                stats["blocked_by_regime"] += 1
+                continue
+
         open_positions = [p for p in open_positions if p["exit_date"] > sig_date]
         if any(p["ticker"] == ticker for p in open_positions):
             continue
         if len(open_positions) >= params.max_positions:
+            stats["blocked_by_slots"] += 1
             continue
 
         idx_entry = series["trade_date"].searchsorted(sig_date, side="right")
@@ -235,7 +272,8 @@ def simulate_portfolio(
     else:
         equity_df = pd.DataFrame(columns=["date", "equity"])
 
-    return trades, equity_df
+    stats["executed"] = len(trades)
+    return trades, equity_df, stats
 
 
 # ============================================================================

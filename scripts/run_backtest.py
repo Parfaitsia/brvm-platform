@@ -14,6 +14,7 @@ import pandas as pd
 
 from app.ml.backtest import (
     BacktestParams,
+    compute_market_breadth,
     compute_metrics,
     generate_oos_predictions,
     simulate_portfolio,
@@ -51,12 +52,16 @@ def main(args) -> None:
         stop_atr_mult=args.stop_mult,
         min_stop_pct=args.min_stop,
         cooldown_days=args.cooldown,
+        max_bear_ratio=args.max_bear,
     )
 
     prices = full[["ticker", "trade_date", "close"]]
     atr = full[["ticker", "trade_date", "atr_14"]]
 
-    trades, equity = simulate_portfolio(oos, prices, params, atr=atr)
+    breadth = compute_market_breadth(full)
+    trades, equity, stats = simulate_portfolio(
+        oos, prices, params, atr=atr, breadth=breadth
+    )
     if not trades:
         print("\nAucun trade execute")
         return
@@ -76,6 +81,11 @@ def main(args) -> None:
           f"detention {args.hold}j, {stop_desc}")
     print(f"{'='*70}")
     print(f"  Periode              : {m['period']}")
+    if params.max_bear_ratio < 1.0:
+        print(f"  Filtre regime        : pas d'achat si > {params.max_bear_ratio:.0%} "
+              f"de l'univers en BEAR")
+        print(f"  Signaux bloques      : {stats['blocked_by_regime']} "
+              f"sur {stats['candidates']} candidats")
     print(f"  Trades executes      : {m['n_trades']} "
           f"(dont {m['n_stopped']} stoppes = {m['stop_rate']*100:.0f}%)")
     print(f"  Duree moyenne        : {m['avg_days_held']:.0f} seances")
@@ -122,5 +132,8 @@ if __name__ == "__main__":
                         help="plancher du stop en fraction (0.15 = jamais plus serre que -15%%)")
     parser.add_argument("--cooldown", type=int, default=60,
                         help="seances d'interdiction de re-entree apres un stop")
+    parser.add_argument("--max-bear", type=float, default=1.0,
+                        help="filtre regime : pas d'achat si la fraction de "
+                             "l'univers en BEAR depasse ce seuil (1.0 = desactive)")
     args = parser.parse_args()
     main(args)
