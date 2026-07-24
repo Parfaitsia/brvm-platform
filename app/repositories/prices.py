@@ -1,4 +1,10 @@
-"""Repository prix — accès DB idempotent."""
+"""Repository prix — acces DB idempotent et resilient.
+
+RESILIENCE : chaque upsert est encapsule dans un SAVEPOINT
+(session.begin_nested()). Si une ligne viole une contrainte, seule
+cette ligne est annulee ; les autres continuent d'etre inserees.
+Sans ca, PostgreSQL invalide toute la transaction des la premiere erreur.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +29,7 @@ class PriceRepository:
         self.session = session
 
     async def get_company_id_by_ticker(self, ticker: str) -> int | None:
-        """Résout un ticker en company_id. Retourne None si absent."""
+        """Resout un ticker en company_id. Retourne None si absent."""
         stmt = select(Company.id).where(
             Company.ticker == ticker.upper(), Company.is_active.is_(True)
         )
@@ -36,11 +42,7 @@ class PriceRepository:
         name: str | None = None,
         country: str = "CIV",
     ) -> int:
-        """Crée la société si absente (mode dégradé pour scraping bootstrap).
-
-        En production, le référentiel companies devrait être pré-rempli.
-        Cette méthode permet le bootstrap initial mais log un warning à chaque création.
-        """
+        """Cree la societe si absente (bootstrap scraping)."""
         existing = await self.get_company_id_by_ticker(ticker)
         if existing is not None:
             return existing
@@ -52,71 +54,76 @@ class PriceRepository:
             is_active=True,
         )
         self.session.add(company)
-        await self.session.flush()  # pour obtenir l'ID
+        await self.session.flush()
         logger.warning("company_auto_created", ticker=ticker, company_id=company.id)
         return company.id
 
     async def upsert_batch(self, prices: list[PriceData]) -> dict[str, int]:
-        """Insère ou met à jour un lot de prix de manière idempotente.
+        """Insere/met a jour un lot de prix, ligne par ligne avec SAVEPOINT.
 
-        Retourne un dict avec compteurs : inserted / updated / skipped.
+        Une ligne invalide (contrainte violee) est ignoree et loggee, sans
+        empecher les autres de passer.
+
+        Retourne : {"inserted": n, "updated": n, "skipped": n}
         """
         inserted = 0
         updated = 0
         skipped = 0
 
         for price_data in prices:
-            company_id = await self.ensure_company(price_data.ticker)
-
-            # Conversion explicite Decimal → str pour Pydantic v2 / asyncpg
-            stmt = insert(Price).values(
-                company_id=company_id,
-                trade_date=price_data.trade_date,
-                open_price=price_data.open_price,
-                high_price=price_data.high_price,
-                low_price=price_data.low_price,
-                close_price=price_data.close_price,
-                previous_close=price_data.previous_close,
-                volume=price_data.volume,
-                value_xof=price_data.value_xof,
-                num_trades=price_data.num_trades,
-                vwap=price_data.vwap,
-                source=price_data.source.value,
-                raw_payload=price_data.raw_payload,
-            )
-
-            # ON CONFLICT (company_id, trade_date) DO UPDATE
-            # Met à jour uniquement si la nouvelle source est BRVM (prioritaire)
-            # ou si l'enregistrement actuel est plus ancien.
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["company_id", "trade_date"],
-                set_={
-                    "close_price": stmt.excluded.close_price,
-                    "open_price": stmt.excluded.open_price,
-                    "high_price": stmt.excluded.high_price,
-                    "low_price": stmt.excluded.low_price,
-                    "volume": stmt.excluded.volume,
-                    "previous_close": stmt.excluded.previous_close,
-                    "source": stmt.excluded.source,
-                    "raw_payload": stmt.excluded.raw_payload,
-                },
-            ).returning(Price.id)
-
             try:
-                result = await self.session.execute(stmt)
-                _ = result.scalar()  # ID inséré/maj
-                inserted += 1
-            except Exception as exc:
+                # SAVEPOINT : isole cette ligne du reste de la transaction
+                async with self.session.begin_nested():
+                    company_id = await self.ensure_company(price_data.ticker)
+
+                    stmt = insert(Price).values(
+                        company_id=company_id,
+                        trade_date=price_data.trade_date,
+                        open_price=price_data.open_price,
+                        high_price=price_data.high_price,
+                        low_price=price_data.low_price,
+                        close_price=price_data.close_price,
+                        previous_close=price_data.previous_close,
+                        volume=price_data.volume,
+                        value_xof=price_data.value_xof,
+                        num_trades=price_data.num_trades,
+                        vwap=price_data.vwap,
+                        source=price_data.source.value,
+                        raw_payload=price_data.raw_payload,
+                    )
+                    stmt = stmt.on_conflict_do_update(
+                        index_elements=["company_id", "trade_date"],
+                        set_={
+                            "close_price": stmt.excluded.close_price,
+                            "open_price": stmt.excluded.open_price,
+                            "high_price": stmt.excluded.high_price,
+                            "low_price": stmt.excluded.low_price,
+                            "volume": stmt.excluded.volume,
+                            "previous_close": stmt.excluded.previous_close,
+                            "source": stmt.excluded.source,
+                            "raw_payload": stmt.excluded.raw_payload,
+                        },
+                    ).returning(Price.id)
+
+                    await self.session.execute(stmt)
+                    inserted += 1
+
+            except Exception as exc:  # noqa: BLE001
                 skipped += 1
                 logger.error(
                     "upsert_price_failed",
                     ticker=price_data.ticker,
                     date=str(price_data.trade_date),
+                    close=str(price_data.close_price),
+                    high=str(price_data.high_price),
+                    low=str(price_data.low_price),
                     error=str(exc)[:200],
                 )
 
         await self.session.flush()
-        logger.info("upsert_batch_done", inserted=inserted, updated=updated, skipped=skipped)
+        logger.info(
+            "upsert_batch_done", inserted=inserted, updated=updated, skipped=skipped
+        )
         return {"inserted": inserted, "updated": updated, "skipped": skipped}
 
     async def get_latest_price(self, ticker: str) -> Price | None:
@@ -137,7 +144,7 @@ class PriceRepository:
         start_date: date,
         end_date: date,
     ) -> list[Price]:
-        """Récupère les prix entre deux dates pour un ticker."""
+        """Recupere les prix entre deux dates pour un ticker."""
         stmt = (
             select(Price)
             .join(Company)
@@ -152,12 +159,12 @@ class PriceRepository:
         return list(result.scalars().all())
 
     async def detect_anomalies(self, ticker: str, lookback_days: int = 30) -> list[dict]:
-        """Détecte les variations > 30% sans corp_action et volume = 0 sur 5j+.
+        """Detecte variations extremes et volumes nuls prolonges.
 
-        Retourne une liste de dicts d'événements anormaux à logger
-        en risk_events. (Insertion en risk_events viendra avec ce module en Phase 5.)
+        GARDE-FOU : ne compare que des seances REELLEMENT consecutives
+        (ecart <= 5 jours calendaires). Sinon un trou dans l'historique
+        serait interprete a tort comme une variation journaliere extreme.
         """
-        # Implémentation simple : on récupère les N derniers prix et on inspecte
         stmt = (
             select(Price)
             .join(Company)
@@ -170,10 +177,17 @@ class PriceRepository:
 
         anomalies: list[dict] = []
         threshold_pct = Decimal("0.30")
+        max_gap_days = 5  # tolere un week-end + jours feries
 
         for i in range(len(prices) - 1):
             curr = prices[i]
             prev = prices[i + 1]
+
+            # Ignore si les deux seances ne sont pas rapprochees
+            gap = (curr.trade_date - prev.trade_date).days
+            if gap > max_gap_days:
+                continue
+
             if prev.close_price == 0:
                 continue
             change = abs(curr.close_price - prev.close_price) / prev.close_price
@@ -183,13 +197,13 @@ class PriceRepository:
                         "type": "EXTREME_VARIATION",
                         "ticker": ticker,
                         "date": curr.trade_date.isoformat(),
+                        "gap_days": gap,
                         "change_pct": float(change * 100),
                         "from_price": float(prev.close_price),
                         "to_price": float(curr.close_price),
                     }
                 )
 
-        # Détection séquence de volumes nuls
         zero_streak = 0
         for p in prices:
             if p.volume == 0:
