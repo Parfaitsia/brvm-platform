@@ -52,5 +52,8 @@ if errorlevel 1 (
 echo [%date% %time%] --- Explication des mouvements --- >> "%LOGFILE%"
 python scripts\explain_movements.py >> "%LOGFILE%" 2>&1
 
+echo [%date% %time%] --- Portefeuille papier --- >> "%LOGFILE%"
+python scripts\run_paper_portfolio.py >> "%LOGFILE%" 2>&1
+
 echo [%date% %time%] === Fin pipeline === >> "%LOGFILE%"
 call deactivate
