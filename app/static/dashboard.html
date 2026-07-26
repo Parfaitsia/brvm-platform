@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIA BRVM — la cote du jour</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{
+  --ink:#151A2E;
+  --ink-2:#1D2440;
+  --ink-3:#252D4E;
+  --line:#313A61;
+  --paper:#E8E4DA;
+  --muted:#868EAF;
+  --jade:#4FB477;
+  --clay:#D1594C;
+  --gold:#E0A93B;
+  --mono:'IBM Plex Mono',ui-monospace,monospace;
+  --sans:'IBM Plex Sans',system-ui,sans-serif;
+  --display:'Bricolage Grotesque',var(--sans);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--ink);color:var(--paper);font-family:var(--sans);
+  font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;
+  padding:0 0 4rem;
+}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+.wrap{max-width:1180px;margin:0 auto;padding:0 1.25rem}
+
+/* ---------- en-tete : la date est le heros ---------- */
+.masthead{border-bottom:1px solid var(--line);padding:2.5rem 0 1.25rem;margin-bottom:1.75rem}
+.eyebrow{
+  font-family:var(--mono);font-size:.7rem;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.4rem
+}
+.session{
+  font-family:var(--display);font-weight:800;
+  font-size:clamp(2.1rem,6vw,3.6rem);line-height:.98;letter-spacing:-.02em
+}
+.session em{font-style:normal;color:var(--gold)}
+.breadth{
+  display:flex;flex-wrap:wrap;gap:1.5rem;align-items:baseline;
+  margin-top:1.1rem;font-family:var(--mono);font-size:.82rem
+}
+.breadth b{font-weight:600;font-size:1.05rem}
+.breadth .up b{color:var(--jade)} .breadth .down b{color:var(--clay)}
+.breadth span{color:var(--muted)}
+.stale{
+  margin-left:auto;font-size:.72rem;padding:.25rem .6rem;border-radius:2px;
+  border:1px solid var(--clay);color:var(--clay)
+}
+
+/* ---------- sections ---------- */
+.block{margin-bottom:2.75rem}
+.block-head{
+  display:flex;align-items:baseline;gap:.85rem;
+  border-bottom:1px solid var(--line);padding-bottom:.5rem;margin-bottom:1.1rem
+}
+h2{
+  font-family:var(--display);font-weight:600;font-size:1.05rem;
+  letter-spacing:.01em
+}
+.count{font-family:var(--mono);font-size:.75rem;color:var(--muted)}
+.note{font-size:.82rem;color:var(--muted);max-width:62ch;margin-top:-.4rem;margin-bottom:1rem}
+
+/* ---------- convictions ---------- */
+.convictions{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.75rem}
+.conv{
+  background:var(--ink-2);border:1px solid var(--line);border-left:3px solid var(--gold);
+  padding:.9rem 1rem;cursor:pointer;text-align:left;color:inherit;font:inherit;width:100%
+}
+.conv:hover{background:var(--ink-3)}
+.conv-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.55rem}
+.conv-tk{font-family:var(--display);font-weight:600;font-size:1.15rem;letter-spacing:.02em}
+.conv-p{font-family:var(--mono);font-weight:600;color:var(--gold)}
+.conv-row{
+  display:flex;justify-content:space-between;font-family:var(--mono);
+  font-size:.76rem;color:var(--muted);margin-top:.15rem
+}
+.conv-row b{color:var(--paper);font-weight:500}
+.gauge{height:3px;background:var(--ink-3);margin:.6rem 0 .1rem}
+.gauge i{display:block;height:100%;background:var(--gold)}
+
+/* ---------- la cote : grille dense (signature) ---------- */
+.cote{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:2px;background:var(--line)}
+.tile{
+  background:var(--ink-2);border:0;border-top:2px solid transparent;
+  padding:.55rem .6rem .6rem;text-align:left;color:inherit;font:inherit;
+  cursor:pointer;display:block;position:relative
+}
+.tile:hover{background:var(--ink-3)}
+.tile.up{border-top-color:var(--jade)}
+.tile.down{border-top-color:var(--clay)}
+.tile.flat{border-top-color:var(--line)}
+.tile.signal::after{
+  content:'';position:absolute;top:.45rem;right:.5rem;
+  width:5px;height:5px;background:var(--gold);border-radius:50%
+}
+.t-tk{font-family:var(--mono);font-weight:600;font-size:.82rem;letter-spacing:.03em}
+.t-px{font-family:var(--mono);font-size:.95rem;margin-top:.15rem}
+.t-var{font-family:var(--mono);font-size:.72rem;margin-top:.1rem;color:var(--muted)}
+.t-var.up{color:var(--jade)} .t-var.down{color:var(--clay)}
+
+/* ---------- explications ---------- */
+.moves{display:flex;flex-direction:column;gap:1px;background:var(--line)}
+.move{background:var(--ink-2);padding:.9rem 1.1rem;display:grid;
+  grid-template-columns:5.5rem 1fr;gap:1rem;align-items:start}
+.move-id{font-family:var(--mono)}
+.move-tk{font-weight:600;font-size:.9rem;letter-spacing:.03em}
+.move-var{font-size:.86rem;margin-top:.1rem}
+.move-var.up{color:var(--jade)} .move-var.down{color:var(--clay)}
+.move-txt{font-size:.88rem;color:#C9C5BC}
+.tag{
+  display:inline-block;font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;
+  text-transform:uppercase;padding:.1rem .4rem;border:1px solid var(--line);
+  color:var(--muted);margin-bottom:.35rem
+}
+.tag.HIGH{border-color:var(--jade);color:var(--jade)}
+.tag.MEDIUM{border-color:var(--gold);color:var(--gold)}
+
+/* ---------- panneau detail ---------- */
+.panel{
+  position:fixed;inset:0;background:rgba(10,13,25,.82);z-index:50;
+  display:none;align-items:flex-end;justify-content:center
+}
+.panel.open{display:flex}
+.sheet{
+  background:var(--ink);border-top:2px solid var(--gold);width:100%;
+  max-width:900px;max-height:88vh;overflow-y:auto;padding:1.5rem 1.5rem 2.5rem;
+  animation:rise .22s ease-out
+}
+@keyframes rise{from{transform:translateY(14px);opacity:0}to{transform:none;opacity:1}}
+.sheet-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:1.25rem}
+.sheet-tk{font-family:var(--display);font-weight:800;font-size:2rem;letter-spacing:-.01em}
+.sheet-sub{font-family:var(--mono);font-size:.8rem;color:var(--muted)}
+.close{background:0;border:1px solid var(--line);color:var(--muted);
+  font:inherit;padding:.3rem .7rem;cursor:pointer}
+.close:hover{color:var(--paper);border-color:var(--paper)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));
+  gap:1px;background:var(--line);margin:1.25rem 0}
+.metric{background:var(--ink-2);padding:.7rem .8rem}
+.metric dt{font-family:var(--mono);font-size:.63rem;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.2rem}
+.metric dd{font-family:var(--mono);font-size:1.05rem}
+.chart-box{height:260px;margin-top:.5rem}
+.rationale{border-left:2px solid var(--gold);padding-left:.9rem;margin-top:1.25rem;
+  font-size:.88rem;color:#C9C5BC}
+
+.empty{color:var(--muted);font-size:.9rem;padding:1.5rem 0}
+.foot{border-top:1px solid var(--line);margin-top:3rem;padding-top:1rem;
+  font-size:.75rem;color:var(--muted);max-width:70ch}
+
+@media (max-width:640px){
+  .move{grid-template-columns:1fr;gap:.4rem}
+  .sheet{padding:1.1rem 1.1rem 2rem}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <p class="eyebrow">Bourse Régionale des Valeurs Mobilières · Abidjan</p>
+    <h1 class="session">Séance du <em id="sessionDate">…</em></h1>
+    <div class="breadth" id="breadth"><span>Chargement de la cote…</span></div>
+  </header>
+
+  <section class="block">
+    <div class="block-head">
+      <h2>Convictions du jour</h2>
+      <span class="count" id="convCount"></span>
+    </div>
+    <p class="note">Titres pour lesquels le modèle 90 jours dépasse 70 % de probabilité de hausse. Le stop indiqué est le niveau de sortie initial.</p>
+    <div class="convictions" id="convictions"></div>
+  </section>
+
+  <section class="block">
+    <div class="block-head">
+      <h2>La cote</h2>
+      <span class="count" id="coteCount"></span>
+    </div>
+    <div class="cote" id="cote"></div>
+  </section>
+
+  <section class="block">
+    <div class="block-head">
+      <h2>Ce qui a bougé</h2>
+      <span class="count" id="movesCount"></span>
+    </div>
+    <div class="moves" id="moves"></div>
+  </section>
+
+  <p class="foot">
+    Aide à la décision produite par un modèle statistique entraîné sur l'historique 2015-2026.
+    Ce n'est pas un conseil en investissement : l'investissement en bourse comporte un risque
+    de perte en capital.
+  </p>
+</div>
+
+<div class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="sheetTk">
+  <div class="sheet">
+    <div class="sheet-head">
+      <div>
+        <div class="sheet-tk" id="sheetTk">—</div>
+        <div class="sheet-sub" id="sheetSub"></div>
+      </div>
+      <button class="close" id="closeBtn">Fermer</button>
+    </div>
+    <dl class="metrics" id="metrics"></dl>
+    <div class="chart-box"><canvas id="chart"></canvas></div>
+    <div id="sheetRationale"></div>
+  </div>
+</div>
+
+<script>
+const API = '/api/v1';
+const state = { quotes: [], signals: [], chart: null };
+
+const fmt = n => Number(n).toLocaleString('fr-FR', {maximumFractionDigits:0});
+const pct = n => (n>0?'+':'') + Number(n).toFixed(2) + ' %';
+const dir = n => n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
+
+async function get(path){
+  const r = await fetch(API + path);
+  if(!r.ok) throw new Error(path + ' → ' + r.status);
+  return r.json();
+}
+
+function frDate(iso){
+  return new Date(iso + 'T00:00:00').toLocaleDateString('fr-FR',
+    {day:'numeric', month:'long', year:'numeric'});
+}
+
+async function boot(){
+  let summary, quotes, signals, moves, status;
+  try {
+    [summary, quotes, signals, moves, status] = await Promise.all([
+      get('/market/summary'), get('/market/quotes'), get('/signals/buy'),
+      get('/explanations?limit=25'), get('/status')
+    ]);
+  } catch(e){
+    document.getElementById('breadth').innerHTML =
+      '<span>Impossible de joindre l\'API. Vérifier que le serveur tourne : ' +
+      '<code>uvicorn app.main:app --reload</code></span>';
+    return;
+  }
+  state.quotes = quotes;
+  state.signals = signals;
+
+  document.getElementById('sessionDate').textContent = frDate(summary.trade_date);
+
+  const staleHtml = status.days_since_last_price > 4
+    ? `<span class="stale">Données vieilles de ${status.days_since_last_price} jours</span>` : '';
+  document.getElementById('breadth').innerHTML =
+    `<span class="up"><b>${summary.advancers}</b> hausses</span>` +
+    `<span class="down"><b>${summary.decliners}</b> baisses</span>` +
+    `<span><b>${summary.unchanged}</b> inchangées</span>` +
+    `<span>${fmt(summary.total_value_xof/1e6)} M FCFA échangés</span>` + staleHtml;
+
+  renderConvictions(signals);
+  renderCote(quotes, signals);
+  renderMoves(moves);
+}
+
+function renderConvictions(signals){
+  const box = document.getElementById('convictions');
+  document.getElementById('convCount').textContent =
+    signals.length ? signals.length + (signals.length>1?' titres':' titre') : '';
+  if(!signals.length){
+    box.innerHTML = '<p class="empty">Aucun titre ne dépasse le seuil aujourd\'hui. ' +
+      'Le modèle reste à l\'écart.</p>';
+    return;
+  }
+  box.innerHTML = signals.map(s => {
+    const dist = s.stop_loss ? (s.stop_loss/s.entry_price - 1)*100 : null;
+    return `<button class="conv" data-tk="${s.ticker}">
+      <div class="conv-top">
+        <span class="conv-tk">${s.ticker}</span>
+        <span class="conv-p">${Math.round(s.probability_up*100)} %</span>
+      </div>
+      <div class="gauge"><i style="width:${Math.round(s.probability_up*100)}%"></i></div>
+      <div class="conv-row"><span>cours</span><b>${fmt(s.entry_price)}</b></div>
+      <div class="conv-row"><span>stop</span><b>${fmt(s.stop_loss)}${
+        dist!==null ? ' · '+dist.toFixed(0)+' %' : ''}</b></div>
+    </button>`;
+  }).join('');
+}
+
+function renderCote(quotes, signals){
+  const flagged = new Set(signals.map(s => s.ticker));
+  document.getElementById('coteCount').textContent = quotes.length + ' valeurs';
+  document.getElementById('cote').innerHTML = quotes.map(q => {
+    const d = dir(q.change_pct ?? 0);
+    return `<button class="tile ${d}${flagged.has(q.ticker)?' signal':''}" data-tk="${q.ticker}"
+        title="${q.name || q.ticker}">
+      <div class="t-tk">${q.ticker}</div>
+      <div class="t-px">${fmt(q.close)}</div>
+      <div class="t-var ${d}">${q.change_pct===null?'—':pct(q.change_pct)}</div>
+    </button>`;
+  }).join('');
+}
+
+function renderMoves(moves){
+  const notable = moves.filter(m => Math.abs(m.return_pct) >= 0.005);
+  document.getElementById('movesCount').textContent =
+    notable.length ? notable.length + ' mouvements' : '';
+  const box = document.getElementById('moves');
+  if(!notable.length){
+    box.innerHTML = '<p class="empty">Séance sans mouvement notable.</p>';
+    return;
+  }
+  box.innerHTML = notable.map(m => {
+    const p = m.return_pct*100, d = dir(p);
+    return `<article class="move">
+      <div class="move-id">
+        <div class="move-tk">${m.ticker}</div>
+        <div class="move-var ${d}">${pct(p)}</div>
+      </div>
+      <div>
+        <span class="tag ${m.confidence_level}">${m.confidence_level}</span>
+        <p class="move-txt">${m.explanation_fr}</p>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+/* ---------- panneau detail ---------- */
+async function openTicker(tk){
+  const panel = document.getElementById('panel');
+  panel.classList.add('open');
+  document.getElementById('sheetTk').textContent = tk;
+  document.getElementById('sheetSub').textContent = 'Chargement…';
+  document.getElementById('metrics').innerHTML = '';
+  document.getElementById('sheetRationale').innerHTML = '';
+  document.getElementById('closeBtn').focus();
+
+  let series, feats = null;
+  try { series = await get(`/market/prices/${tk}?limit=180`); }
+  catch(e){ document.getElementById('sheetSub').textContent = 'Historique indisponible'; return; }
+  try { feats = await get(`/market/features/${tk}`); } catch(e){ /* optionnel */ }
+
+  const q = state.quotes.find(x => x.ticker === tk);
+  document.getElementById('sheetSub').textContent =
+    (q?.name || '') + ' · ' + series.count + ' séances jusqu\'au ' + frDate(series.end_date);
+
+  const metrics = [];
+  if(q) metrics.push(['Cours', fmt(q.close)], ['Variation', pct(q.change_pct ?? 0)],
+                     ['Volume', fmt(q.volume)]);
+  if(feats){
+    if(feats.rsi_14 !== null) metrics.push(['RSI 14', feats.rsi_14.toFixed(0)]);
+    if(feats.bb_percent_b !== null) metrics.push(['%B', feats.bb_percent_b.toFixed(2)]);
+    if(feats.atr_14 !== null) metrics.push(['ATR 14', fmt(feats.atr_14)]);
+    if(feats.hist_vol_20 !== null) metrics.push(['Volatilité', (feats.hist_vol_20*100).toFixed(0)+' %']);
+    if(feats.regime_trend) metrics.push(['Régime', feats.regime_trend]);
+  }
+  document.getElementById('metrics').innerHTML = metrics
+    .map(([k,v]) => `<div class="metric"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+
+  const sig = state.signals.find(s => s.ticker === tk);
+  if(sig) document.getElementById('sheetRationale').innerHTML =
+    `<p class="rationale">${sig.rationale}</p>`;
+
+  drawChart(series);
+}
+
+function sma(arr, n){
+  return arr.map((_, i) => i < n-1 ? null
+    : arr.slice(i-n+1, i+1).reduce((a,b)=>a+b,0)/n);
+}
+
+function drawChart(series){
+  const labels = series.prices.map(p => p.trade_date);
+  const closes = series.prices.map(p => Number(p.close));
+  if(state.chart) state.chart.destroy();
+  const css = getComputedStyle(document.documentElement);
+  state.chart = new Chart(document.getElementById('chart'), {
+    type:'line',
+    data:{labels, datasets:[
+      {label:'Cours', data:closes, borderColor:css.getPropertyValue('--paper').trim(),
+       borderWidth:1.6, pointRadius:0, tension:.05},
+      {label:'MM 20', data:sma(closes,20), borderColor:css.getPropertyValue('--gold').trim(),
+       borderWidth:1, pointRadius:0, borderDash:[4,3]},
+      {label:'MM 50', data:sma(closes,50), borderColor:css.getPropertyValue('--muted').trim(),
+       borderWidth:1, pointRadius:0, borderDash:[2,3]}
+    ]},
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      interaction:{mode:'index', intersect:false},
+      plugins:{legend:{labels:{color:css.getPropertyValue('--muted').trim(),
+        font:{family:'IBM Plex Mono', size:10}, boxWidth:14}}},
+      scales:{
+        x:{ticks:{color:css.getPropertyValue('--muted').trim(), maxTicksLimit:6,
+            font:{family:'IBM Plex Mono', size:10}},
+           grid:{color:css.getPropertyValue('--line').trim()}},
+        y:{ticks:{color:css.getPropertyValue('--muted').trim(),
+            font:{family:'IBM Plex Mono', size:10}},
+           grid:{color:css.getPropertyValue('--line').trim()}}
+      }
+    }
+  });
+}
+
+function closePanel(){ document.getElementById('panel').classList.remove('open'); }
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-tk]');
+  if(btn) return openTicker(btn.dataset.tk);
+  if(e.target.id === 'closeBtn' || e.target.id === 'panel') closePanel();
+});
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closePanel(); });
+
+boot();
+</script>
+</body>
+</html>

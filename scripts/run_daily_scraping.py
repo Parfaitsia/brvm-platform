@@ -1,17 +1,19 @@
 """Scraping quotidien — lance par la tache planifiee Windows.
 
-1. Scrape BRVM (primaire) + Sika (secondaire)
-2. Validation croisee
-3. Fusion : close/volume BRVM enrichis du high/low Sika
-4. Persistance idempotente
-5. Detection d'anomalies
+1. Verifie que le jour est ouvre (BRVM fermee samedi/dimanche)
+2. Scrape BRVM (primaire) + Sika (secondaire)
+3. Validation croisee
+4. Fusion : close/volume BRVM enrichis du high/low Sika
+5. Persistance idempotente
+6. Detection d'anomalies
 
-Sortie : code 0 si des prix ont ete persistes, 1 sinon.
+Sortie : code 0 si prix persistes OU si jour non ouvre, 1 en cas d'echec.
 """
 
+import argparse
 import asyncio
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from app.core.database import close_db, db_session
 from app.core.logging import configure_logging, get_logger
@@ -29,14 +31,24 @@ class NoDataAvailable(RuntimeError):
     """Aucune source n'a pu fournir de prix (reseau coupe, sites down...)."""
 
 
-async def run() -> int:
-    """Retourne le nombre de prix persistes.
+class MarketClosed(RuntimeError):
+    """Jour non ouvre : la BRVM ne cote pas."""
 
-    Leve NoDataAvailable si aucune source n'a repondu — cas normal quand
-    la machine n'a pas de connexion. Le script sort alors proprement en
-    code 1 au lieu de planter sur une variable non definie.
-    """
+
+async def run(force: bool = False) -> int:
+    """Retourne le nombre de prix persistes."""
     started = datetime.now(UTC)
+    today = date.today()
+
+    # --- 0. Garde-fou jour ouvre ---
+    # Sans ce controle, un scraping du week-end enregistre les prix de
+    # vendredi sous la date de samedi/dimanche : cela cree des seances
+    # fantomes qui faussent les indicateurs techniques et les labels ML.
+    if today.weekday() >= 5 and not force:
+        logger.info("market_closed_weekend", date=today.isoformat(),
+                    weekday=today.strftime("%A"))
+        raise MarketClosed(f"{today} est un {today.strftime('%A')}, BRVM fermee")
+
     logger.info("daily_scraping_start", time=started.isoformat())
 
     brvm_prices = []
@@ -73,8 +85,8 @@ async def run() -> int:
         logger.warning("using_sika_fallback", count=len(sika_prices))
     else:
         # GARDE-FOU : sans cette branche, final_prices n'existe pas et le
-        # script plante avec UnboundLocalError (bug observe le 02/07/2026,
-        # jour sans connexion Internet).
+        # script plante avec UnboundLocalError (bug du 02/07/2026, jour
+        # sans connexion Internet).
         logger.error("no_source_available")
         raise NoDataAvailable(
             "Aucune source de prix disponible (BRVM et Sika ont echoue). "
@@ -111,13 +123,16 @@ async def run() -> int:
     return result["inserted"]
 
 
-async def main() -> None:
+async def main(force: bool) -> None:
     code = 0
     try:
-        count = await run()
+        count = await run(force=force)
         print(f"OK : {count} prix persistes")
+    except MarketClosed as exc:
+        # Pas une erreur : rien a faire aujourd'hui
+        print(f"IGNORE : {exc}")
+        code = 0
     except NoDataAvailable as exc:
-        # Echec attendu et explicite : pas de stack trace inutile dans le log
         logger.error("daily_scraping_no_data", reason=str(exc))
         print(f"ECHEC (pas de donnees) : {exc}")
         code = 1
@@ -131,4 +146,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Scraper meme le week-end (rattrapage manuel)",
+    )
+    args = parser.parse_args()
+    asyncio.run(main(args.force))

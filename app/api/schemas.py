@@ -1,0 +1,128 @@
+"""Schemas de reponse de l'API (Pydantic v2)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CompanyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    ticker: str
+    name: str
+    country: str | None = None
+    sector: str | None = None
+    is_active: bool = True
+
+
+class PriceOut(BaseModel):
+    trade_date: date
+    open: Decimal | None = None
+    high: Decimal | None = None
+    low: Decimal | None = None
+    close: Decimal
+    volume: int = 0
+
+
+class PriceSeriesOut(BaseModel):
+    ticker: str
+    count: int
+    start_date: date | None = None
+    end_date: date | None = None
+    prices: list[PriceOut]
+
+
+class QuoteOut(BaseModel):
+    """Derniere cotation avec variation."""
+
+    ticker: str
+    name: str | None = None
+    trade_date: date
+    close: Decimal
+    previous_close: Decimal | None = None
+    change_pct: float | None = None
+    volume: int = 0
+    value_xof: float | None = None
+
+
+class SignalOut(BaseModel):
+    ticker: str
+    name: str | None = None
+    as_of_date: date
+    action: str
+    horizon_days: int
+    probability_up: float
+    entry_price: Decimal | None = None
+    stop_loss: Decimal | None = None
+    position_size_pct: float | None = None
+    rationale: str | None = None
+    model_version: str | None = None
+
+
+class PredictionOut(BaseModel):
+    ticker: str
+    as_of_date: date
+    horizon_days: int
+    probability_up: float
+    model_name: str
+    model_version: str | None = None
+
+
+class ExplanationOut(BaseModel):
+    ticker: str
+    trade_date: date
+    return_pct: float
+    movement_type: str | None = None
+    confidence_level: str
+    explanation_fr: str
+    market_move_pct: float | None = None
+    sector_move_pct: float | None = None
+    volume: int | None = None
+
+
+class FeatureSnapshotOut(BaseModel):
+    """Indicateurs techniques a la derniere seance."""
+
+    ticker: str
+    trade_date: date
+    close: float
+    rsi_14: float | None = None
+    macd: float | None = None
+    macd_signal: float | None = None
+    sma_20: float | None = None
+    sma_50: float | None = None
+    sma_200: float | None = None
+    atr_14: float | None = None
+    bb_percent_b: float | None = None
+    hist_vol_20: float | None = None
+    momentum_20: float | None = None
+    regime_trend: str | None = None
+    regime_vol: str | None = None
+
+
+class MarketSummaryOut(BaseModel):
+    """Vue d'ensemble de la derniere seance."""
+
+    trade_date: date
+    tickers_count: int
+    advancers: int
+    decliners: int
+    unchanged: int
+    avg_change_pct: float
+    total_value_xof: float
+    top_gainers: list[QuoteOut] = Field(default_factory=list)
+    top_losers: list[QuoteOut] = Field(default_factory=list)
+    most_active: list[QuoteOut] = Field(default_factory=list)
+
+
+class HealthOut(BaseModel):
+    status: str
+    last_trade_date: date | None = None
+    days_since_last_price: int | None = None
+    total_prices: int
+    companies: int
+    last_signal_date: date | None = None
+    checked_at: datetime

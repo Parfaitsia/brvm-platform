@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import explanations, market, signals, status, ui
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import close_db
@@ -24,16 +25,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Hooks startup / shutdown."""
     settings = get_settings()
     settings.check_production_config()
-
     logger.info(
         "app_startup",
         app=settings.APP_NAME,
         version=settings.APP_VERSION,
         environment=settings.ENVIRONMENT,
     )
-
     yield
-
     logger.info("app_shutdown_begin")
     await close_db()
     await close_redis()
@@ -63,8 +61,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Routes v1
+    # Routes v1 (health, etc.)
     app.include_router(api_router, prefix=settings.API_PREFIX)
+
+    # Routes metier — les prefixes sont declares dans chaque router
+    app.include_router(market.router)
+    app.include_router(signals.router)
+    app.include_router(explanations.router)
+    app.include_router(status.router)
+
+    # Interface web
+    app.include_router(ui.router)
 
     # Endpoint racine
     @app.get("/", include_in_schema=False)
@@ -72,6 +79,7 @@ def create_app() -> FastAPI:
         return {
             "name": settings.APP_NAME,
             "version": settings.APP_VERSION,
+            "dashboard": "/dashboard",
             "docs": "/docs" if not settings.is_production else "unavailable",
             "disclaimer": (
                 "Cette plateforme fournit des aides à la décision, pas des conseils "
