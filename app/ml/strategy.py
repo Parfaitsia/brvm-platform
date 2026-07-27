@@ -4,8 +4,15 @@ Cette config a ete validee par backtest walk-forward out-of-sample sur
 2018-2026 (voir docs). Elle est FIGEE : ne pas l'ajuster sans relancer
 une validation complete, sous peine de sur-ajustement.
 
-Performance mesuree (a prendre avec une decote pour biais de selection) :
+Performance mesuree (a prendre avec une decote pour biais de selection :
+la configuration a ete retenue apres une dizaine d'essais sur la meme
+periode de test) :
     CAGR +10.5%/an, alpha +11.4 pts vs buy&hold, pire trade -35.6%
+
+Fiabilite des signaux, moyenne des 5 folds walk-forward 2018-2026 :
+    precision UP  5j : ~43%   30j : ~44%   90j : ~46%
+    (le chiffre de 68% parfois cite ne vaut que pour le dernier fold,
+     2024-2026, une periode franchement haussiere)
 """
 
 from __future__ import annotations
@@ -93,6 +100,8 @@ def build_rationale(
         parts.append("Contexte : " + ", ".join(ctx) + ".")
     parts.append(
         "Aide a la decision, pas une recommandation d'investissement. "
-        "Precision historique UP a 90j ~68% en test out-of-sample."
+        "En validation walk-forward 2018-2026, un signal UP a 90 jours s'est "
+        "verifie dans environ 46% des cas en moyenne (jusqu'a 68% sur la "
+        "periode haussiere 2024-2026, nettement moins en marche baissier)."
     )
     return " ".join(parts)
