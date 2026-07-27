@@ -53,6 +53,8 @@ def main(args) -> None:
         min_stop_pct=args.min_stop,
         cooldown_days=args.cooldown,
         max_bear_ratio=args.max_bear,
+        exit_mode=args.exit_mode,
+        take_profit=args.take_profit,
     )
 
     prices = full[["ticker", "trade_date", "close"]]
@@ -71,11 +73,15 @@ def main(args) -> None:
         oos["trade_date"].min(), oos["trade_date"].max(),
     )
 
-    stop_desc = (
-        f"stop {params.stop_mode} max({params.stop_atr_mult}xATR, {params.min_stop_pct:.0%})"
-        if params.stop_mode != "none"
-        else "SANS stop"
-    )
+    if params.stop_mode == "none":
+        stop_desc = "SANS stop"
+    elif params.exit_mode == "ratchet":
+        stop_desc = f"stop cliquet (base {params.min_stop_pct:.0%}, resserre sur gains)"
+    elif params.exit_mode == "takeprofit":
+        stop_desc = (f"stop {params.min_stop_pct:.0%} + objectif "
+                     f"+{params.take_profit:.0%}")
+    else:
+        stop_desc = f"stop trailing max({params.stop_atr_mult}xATR, {params.min_stop_pct:.0%})"
     print(f"\n{'='*70}")
     print(f"  BACKTEST — {horizon}, seuil {args.threshold:.0%}, "
           f"detention {args.hold}j, {stop_desc}")
@@ -86,8 +92,9 @@ def main(args) -> None:
               f"de l'univers en BEAR")
         print(f"  Signaux bloques      : {stats['blocked_by_regime']} "
               f"sur {stats['candidates']} candidats")
+    tgt = f", {m['n_targets']} objectifs" if m.get('n_targets') else ""
     print(f"  Trades executes      : {m['n_trades']} "
-          f"(dont {m['n_stopped']} stoppes = {m['stop_rate']*100:.0f}%)")
+          f"(dont {m['n_stopped']} stoppes = {m['stop_rate']*100:.0f}%{tgt})")
     print(f"  Duree moyenne        : {m['avg_days_held']:.0f} seances")
     print(f"  Win rate             : {m['win_rate']*100:.1f}%")
     print(f"  Rendement moyen/trade: {m['avg_trade_return']*100:+.2f}%")
@@ -132,6 +139,13 @@ if __name__ == "__main__":
                         help="plancher du stop en fraction (0.15 = jamais plus serre que -15%%)")
     parser.add_argument("--cooldown", type=int, default=60,
                         help="seances d'interdiction de re-entree apres un stop")
+    parser.add_argument("--exit-mode", default="trailing",
+                        choices=["trailing", "ratchet", "takeprofit"],
+                        help="trailing = stop fixe en pct ; ratchet = stop "
+                             "resserre a mesure des gains ; takeprofit = "
+                             "objectif de vente")
+    parser.add_argument("--take-profit", type=float, default=0.50,
+                        help="objectif de vente en mode takeprofit (0.50 = +50%%)")
     parser.add_argument("--max-bear", type=float, default=1.0,
                         help="filtre regime : pas d'achat si la fraction de "
                              "l'univers en BEAR depasse ce seuil (1.0 = desactive)")

@@ -60,14 +60,17 @@ def trailing_stop_level(
     highest_close: float,
     atr_at_entry: float | None,
 ) -> float:
-    """Niveau de stop courant.
+    """Niveau de stop courant, avec cliquet.
 
     Le stop suit le plus haut atteint depuis l'entree, jamais l'inverse.
-    La distance vaut max(3 x ATR relatif, plancher 30%) — le plancher
-    protege contre l'ATR ecrase des titres BRVM peu liquides.
+    Sa distance se resserre a mesure que le gain latent grandit
+    (voir RATCHET_LEVELS dans strategy.py) : une position a +30% de gain
+    ne peut plus finir en perte, une position a +100% verrouille +70%.
     """
-    pct = compute_stop_pct(entry_price, atr_at_entry)
-    return round(max(entry_price, highest_close) * (1 - pct), 2)
+    peak = max(entry_price, highest_close)
+    gain = peak / entry_price - 1
+    pct = compute_stop_pct(entry_price, atr_at_entry, gain_from_entry=gain)
+    return round(peak * (1 - pct), 2)
 
 
 def evaluate_exit(

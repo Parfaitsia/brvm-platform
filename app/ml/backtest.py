@@ -100,6 +100,26 @@ class BacktestParams:
     max_bear_ratio: float = 1.0    # filtre de regime : pas d'achat si la
                                    # fraction de l'univers en BEAR depasse ce
                                    # seuil. 1.0 = filtre desactive.
+    exit_mode: str = "trailing"    # 'trailing' | 'ratchet' | 'takeprofit'
+    take_profit: float = 0.50      # objectif de vente en mode 'takeprofit'
+
+
+
+def ratchet_stop_pct(gain_from_entry: float, base_pct: float) -> float:
+    """Distance du stop resserree a mesure que le gain latent grandit.
+
+    Principe : laisser respirer une position jeune, proteger une position
+    qui a beaucoup donne. Contrairement a un take-profit, le potentiel
+    reste illimite — c'est ce qui permet de garder les tres gros gagnants
+    (STBC +803% dans le backtest) tout en verrouillant l'acquis.
+    """
+    if gain_from_entry >= 1.00:
+        return min(base_pct, 0.15)
+    if gain_from_entry >= 0.60:
+        return min(base_pct, 0.20)
+    if gain_from_entry >= 0.30:
+        return min(base_pct, 0.25)
+    return base_pct
 
 
 @dataclass
@@ -213,17 +233,30 @@ def simulate_portfolio(
                 if (atr_entry is not None and atr_entry > 0)
                 else 0.0
             )
-            stop_pct = max(atr_rel, params.min_stop_pct)
+            base_pct = max(atr_rel, params.min_stop_pct)
             highest = entry_price
 
             for i in range(idx_entry + 1, idx_max_exit + 1):
                 px = float(series["close"].iloc[i])
 
+                # Objectif de vente atteint -> sortie immediate
+                if params.exit_mode == "takeprofit":
+                    if px >= entry_price * (1 + params.take_profit):
+                        exit_idx = i
+                        exit_reason = "target"
+                        break
+
                 if params.stop_mode == "trailing":
                     highest = max(highest, px)
+                    # Le cliquet resserre la distance selon le gain acquis
+                    stop_pct = (
+                        ratchet_stop_pct(highest / entry_price - 1, base_pct)
+                        if params.exit_mode == "ratchet"
+                        else base_pct
+                    )
                     stop_level = highest * (1 - stop_pct)
                 else:  # fixed
-                    stop_level = entry_price * (1 - stop_pct)
+                    stop_level = entry_price * (1 - base_pct)
 
                 if px < stop_level:
                     exit_idx = i
@@ -315,11 +348,13 @@ def compute_metrics(
     bench_cagr = (1 + bench_total) ** (1 / years) - 1
 
     n_stops = sum(1 for t in trades if t.exit_reason == "stop")
+    n_targets = sum(1 for t in trades if t.exit_reason == "target")
 
     return {
         "period": f"{period_start.date()} -> {period_end.date()} ({years:.1f} ans)",
         "n_trades": len(trades),
         "n_stopped": n_stops,
+        "n_targets": n_targets,
         "stop_rate": n_stops / len(trades),
         "win_rate": float((rets > 0).mean()),
         "avg_trade_return": float(rets.mean()),
