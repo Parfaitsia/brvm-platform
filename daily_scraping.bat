@@ -55,5 +55,8 @@ python scripts\explain_movements.py >> "%LOGFILE%" 2>&1
 echo [%date% %time%] --- Portefeuille papier --- >> "%LOGFILE%"
 python scripts\run_paper_portfolio.py >> "%LOGFILE%" 2>&1
 
+echo [%date% %time%] --- Portefeuilles papier --- >> "%LOGFILE%"
+python scripts\run_paper_portfolio.py --all >> "%LOGFILE%" 2>&1
+
 echo [%date% %time%] === Fin pipeline === >> "%LOGFILE%"
 call deactivate

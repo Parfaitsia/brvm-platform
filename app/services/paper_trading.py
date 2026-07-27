@@ -18,9 +18,33 @@ from datetime import date
 
 from app.ml.strategy import CONFIG, compute_stop_pct
 
-PORTFOLIO_NAME = "Paper trading v1"
 DEFAULT_USER_ID = 1
-DEFAULT_CAPITAL = 10_000_000  # FCFA
+
+# Plusieurs portefeuilles peuvent tourner en parallele sur les memes signaux.
+# Chacun a son capital et son nombre de lignes : cela permet de comparer
+# l'effet de la taille du portefeuille sur la meme strategie.
+PROFILES: dict[str, dict] = {
+    "demo": {
+        "name": "Paper trading v1",
+        "capital": 10_000_000,
+        "max_positions": 8,
+        "description": "Reference : capital large, 8 lignes (config du backtest).",
+    },
+    "reel": {
+        "name": "Portefeuille 500k",
+        "capital": 500_000,
+        "max_positions": 5,
+        "description": (
+            "Capital reel envisage : 500 000 FCFA sur 5 lignes de 100 000. "
+            "Moins de lignes pour limiter la perte a l'arrondi entier."
+        ),
+    },
+}
+DEFAULT_PROFILE = "reel"
+
+# Retrocompatibilite
+PORTFOLIO_NAME = PROFILES["demo"]["name"]
+DEFAULT_CAPITAL = PROFILES["demo"]["capital"]
 
 
 @dataclass

@@ -88,6 +88,36 @@ h2{
 .gauge{height:3px;background:var(--ink-3);margin:.6rem 0 .1rem}
 .gauge i{display:block;height:100%;background:var(--gold)}
 
+/* ---------- portefeuilles ---------- */
+.pf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:1.25rem}
+.pf{border:1px solid var(--line);background:var(--ink-2)}
+.pf-head{padding:.9rem 1.1rem;border-bottom:1px solid var(--line);
+  display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
+.pf-name{font-family:var(--display);font-weight:600;font-size:.98rem}
+.pf-perf{font-family:var(--mono);font-weight:600;font-size:1.15rem}
+.pf-perf.up{color:var(--jade)} .pf-perf.down{color:var(--clay)}
+.pf-perf.flat{color:var(--muted)}
+.pf-bar{display:flex;height:4px;background:var(--ink-3)}
+.pf-bar i{display:block;height:100%}
+.pf-bar .inv{background:var(--gold)} .pf-bar .csh{background:var(--line)}
+.pf-stats{display:flex;gap:1.5rem;padding:.7rem 1.1rem;
+  font-family:var(--mono);font-size:.72rem;color:var(--muted);flex-wrap:wrap}
+.pf-stats b{color:var(--paper);font-weight:500;display:block;font-size:.86rem}
+.pf-pos{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:.76rem}
+.pf-pos th{text-align:right;padding:.4rem 1.1rem;color:var(--muted);
+  font-weight:400;font-size:.63rem;letter-spacing:.1em;text-transform:uppercase;
+  border-bottom:1px solid var(--line)}
+.pf-pos th:first-child{text-align:left}
+.pf-pos td{text-align:right;padding:.42rem 1.1rem;border-bottom:1px solid var(--ink-3)}
+.pf-pos td:first-child{text-align:left}
+.pf-pos tr:last-child td{border-bottom:0}
+.pf-pos tbody tr{cursor:pointer}
+.pf-pos tbody tr:hover{background:var(--ink-3)}
+.pf-tk{font-weight:600;letter-spacing:.03em}
+.pf-pnl.up{color:var(--jade)} .pf-pnl.down{color:var(--clay)}
+.pf-stop{color:var(--muted)}
+.pf-stop.near{color:var(--gold)}
+
 /* ---------- la cote : grille dense (signature) ---------- */
 .cote{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:2px;background:var(--line)}
 .tile{
@@ -186,6 +216,15 @@ h2{
 
   <section class="block">
     <div class="block-head">
+      <h2>Portefeuilles</h2>
+      <span class="count" id="pfCount"></span>
+    </div>
+    <p class="note">Suivi papier des signaux, sans argent réel. Les mêmes signaux sont appliqués à deux tailles de capital pour mesurer l'effet de l'arrondi à l'entier sur un marché où l'action vaut souvent plus de 20 000 FCFA.</p>
+    <div class="pf-grid" id="portfolios"></div>
+  </section>
+
+  <section class="block">
+    <div class="block-head">
       <h2>La cote</h2>
       <span class="count" id="coteCount"></span>
     </div>
@@ -242,11 +281,11 @@ function frDate(iso){
 }
 
 async function boot(){
-  let summary, quotes, signals, moves, status;
+  let summary, quotes, signals, moves, status, folios;
   try {
-    [summary, quotes, signals, moves, status] = await Promise.all([
+    [summary, quotes, signals, moves, status, folios] = await Promise.all([
       get('/market/summary'), get('/market/quotes'), get('/signals/buy'),
-      get('/explanations?limit=25'), get('/status')
+      get('/explanations?limit=25'), get('/status'), get('/portfolio')
     ]);
   } catch(e){
     document.getElementById('breadth').innerHTML =
@@ -268,6 +307,7 @@ async function boot(){
     `<span>${fmt(summary.total_value_xof/1e6)} M FCFA échangés</span>` + staleHtml;
 
   renderConvictions(signals);
+  renderPortfolios(folios);
   renderCote(quotes, signals);
   renderMoves(moves);
 }
@@ -293,6 +333,71 @@ function renderConvictions(signals){
       <div class="conv-row"><span>stop</span><b>${fmt(s.stop_loss)}${
         dist!==null ? ' · '+dist.toFixed(0)+' %' : ''}</b></div>
     </button>`;
+  }).join('');
+}
+
+function renderPortfolios(folios){
+  const box = document.getElementById('portfolios');
+  document.getElementById('pfCount').textContent =
+    folios.length ? folios.length + ' suivis' : '';
+  if(!folios.length){
+    box.innerHTML = '<p class="empty">Aucun portefeuille. Lancer ' +
+      '<code>python scripts/run_paper_portfolio.py --all</code> pour les créer.</p>';
+    return;
+  }
+  box.innerHTML = folios.map(f => {
+    const d = dir(f.performance_pct);
+    const invested = f.total_value ? f.market_value / f.total_value * 100 : 0;
+    const rows = f.positions.length
+      ? f.positions.map(p => {
+          const pd = dir(p.unrealized_pnl);
+          const near = p.distance_to_stop_pct !== null &&
+                       p.distance_to_stop_pct > -12;
+          return `<tr data-tk="${p.ticker}">
+            <td class="pf-tk">${p.ticker}</td>
+            <td>${fmt(p.quantity)}</td>
+            <td>${fmt(p.entry_price)}</td>
+            <td>${fmt(p.current_price)}</td>
+            <td class="pf-stop${near?' near':''}">${
+              p.distance_to_stop_pct !== null
+                ? p.distance_to_stop_pct.toFixed(0)+' %' : '—'}</td>
+            <td class="pf-pnl ${pd}">${
+              (p.unrealized_pnl>0?'+':'')+fmt(p.unrealized_pnl)}</td>
+          </tr>`;
+        }).join('')
+      : '<tr><td colspan="6" style="color:var(--muted);text-align:left">' +
+        'Aucune position ouverte.</td></tr>';
+
+    const closedLine = f.closed_count
+      ? `<div><span>Clôturées</span><b>${f.closed_count} · ${f.win_rate}% gagnantes</b></div>`
+      : '';
+
+    return `<article class="pf">
+      <div class="pf-head">
+        <div>
+          <div class="pf-name">${f.name}</div>
+          <div class="count">${fmt(f.initial_capital)} FCFA · ${f.positions.length} position${f.positions.length>1?'s':''}</div>
+        </div>
+        <div class="pf-perf ${d}">${pct(f.performance_pct)}</div>
+      </div>
+      <div class="pf-bar">
+        <i class="inv" style="width:${invested}%"></i>
+        <i class="csh" style="width:${100-invested}%"></i>
+      </div>
+      <div class="pf-stats">
+        <div><span>Investi</span><b>${fmt(f.market_value)}</b></div>
+        <div><span>Liquidités</span><b>${fmt(f.cash)}</b></div>
+        <div><span>Latent</span><b>${(f.unrealized_pnl>0?'+':'')+fmt(f.unrealized_pnl)}</b></div>
+        ${closedLine}
+      </div>
+      <table class="pf-pos">
+        <thead><tr>
+          <th>Titre</th><th>Qté</th><th>Entrée</th><th>Cours</th>
+          <th>Stop</th><th>Latent</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </article>`;
   }).join('');
 }
 

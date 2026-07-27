@@ -1,11 +1,17 @@
-"""Met a jour le portefeuille papier : ouvre, suit et ferme les positions.
+"""Met a jour un portefeuille papier : ouvre, suit et ferme les positions.
 
 A lancer chaque jour apres generate_signals.py. Idempotent : relancable
 autant de fois qu'on veut, il ne rouvre pas une position deja prise.
 
+Plusieurs portefeuilles coexistent (voir PROFILES dans paper_trading.py) :
+ils suivent les memes signaux avec des capitaux et des nombres de lignes
+differents, ce qui permet de comparer.
+
 Usage :
-    python scripts/run_paper_portfolio.py
-    python scripts/run_paper_portfolio.py --report     # affiche sans modifier
+    python scripts/run_paper_portfolio.py                  # profil par defaut
+    python scripts/run_paper_portfolio.py --profile demo   # l'autre portefeuille
+    python scripts/run_paper_portfolio.py --all            # tous les profils
+    python scripts/run_paper_portfolio.py --report         # lecture seule
 """
 
 import argparse
@@ -18,9 +24,9 @@ from app.core.database import close_db, db_session
 from app.core.logging import configure_logging, get_logger
 from app.ml.strategy import CONFIG, STRATEGY_VERSION
 from app.services.paper_trading import (
-    DEFAULT_CAPITAL,
+    DEFAULT_PROFILE,
     DEFAULT_USER_ID,
-    PORTFOLIO_NAME,
+    PROFILES,
     evaluate_exit,
     position_quantity,
     realized_pnl,
@@ -36,7 +42,7 @@ FEE = CONFIG["fee_rate"]
 
 
 # ---------------------------------------------------------------------------
-async def ensure_portfolio(session) -> tuple[int, float]:
+async def ensure_portfolio(session, profile: dict, dry: bool) -> tuple[int, float]:
     """Retourne (portfolio_id, cash disponible), en le creant si besoin."""
     row = (
         await session.execute(
@@ -44,11 +50,15 @@ async def ensure_portfolio(session) -> tuple[int, float]:
                 SELECT id, current_cash_xof FROM portfolios
                 WHERE user_id = :u AND name = :n
             """),
-            {"u": DEFAULT_USER_ID, "n": PORTFOLIO_NAME},
+            {"u": DEFAULT_USER_ID, "n": profile["name"]},
         )
     ).first()
     if row:
         return row[0], float(row[1])
+
+    if dry:
+        # En lecture seule on ne cree rien : on signale simplement l'absence.
+        return -1, float(profile["capital"])
 
     pid = (
         await session.execute(
@@ -61,17 +71,20 @@ async def ensure_portfolio(session) -> tuple[int, float]:
             """),
             {
                 "u": DEFAULT_USER_ID,
-                "n": PORTFOLIO_NAME,
+                "n": profile["name"],
                 "d": (
-                    f"Suivi automatique des signaux, strategie {STRATEGY_VERSION}. "
-                    "Aucun argent reel engage."
+                    f"{profile['description']} Strategie {STRATEGY_VERSION}, "
+                    f"{profile['max_positions']} lignes. Aucun argent reel engage."
                 ),
-                "c": DEFAULT_CAPITAL,
+                "c": profile["capital"],
             },
         )
     ).scalar()
-    logger.info("portfolio_created", portfolio_id=pid, capital=DEFAULT_CAPITAL)
-    return pid, float(DEFAULT_CAPITAL)
+    logger.info(
+        "portfolio_created",
+        portfolio_id=pid, name=profile["name"], capital=profile["capital"],
+    )
+    return pid, float(profile["capital"])
 
 
 async def sessions_after(session, company_id: int, after: date) -> list[tuple]:
@@ -169,7 +182,9 @@ async def close_due_positions(session, portfolio_id: int, dry: bool) -> list[dic
     return closed
 
 
-async def open_new_positions(session, portfolio_id: int, cash: float, dry: bool) -> list[dict]:
+async def open_new_positions(
+    session, portfolio_id: int, cash: float, profile: dict, dry: bool
+) -> list[dict]:
     """Ouvre une position pour chaque signal BUY eligible."""
     open_rows = (
         await session.execute(
@@ -182,7 +197,7 @@ async def open_new_positions(session, portfolio_id: int, cash: float, dry: bool)
         )
     ).scalars().all()
     held = set(open_rows)
-    slots = CONFIG["max_positions"] - len(held)
+    slots = profile["max_positions"] - len(held)
     if slots <= 0:
         return []
 
@@ -254,7 +269,9 @@ async def open_new_positions(session, portfolio_id: int, cash: float, dry: bool)
             continue  # la seance d'execution n'a pas encore eu lieu
 
         entry_date, entry_price = entry_row[0], float(entry_row[1])
-        qty = position_quantity(DEFAULT_CAPITAL, entry_price, CONFIG["max_positions"])
+        qty = position_quantity(
+            profile["capital"], entry_price, profile["max_positions"]
+        )
         if qty < 1:
             continue
 
@@ -300,7 +317,7 @@ async def open_new_positions(session, portfolio_id: int, cash: float, dry: bool)
     return opened
 
 
-async def report(session, portfolio_id: int) -> None:
+async def report(session, portfolio_id: int, profile: dict) -> None:
     """Etat courant du portefeuille."""
     pf = (
         await session.execute(
@@ -347,7 +364,8 @@ async def report(session, portfolio_id: int) -> None:
 
     market_value = 0.0
     print(f"\n{'='*74}")
-    print(f"  PORTEFEUILLE PAPIER — {PORTFOLIO_NAME}")
+    print(f"  {profile['name'].upper()} — {profile['max_positions']} lignes de "
+          f"{profile['capital'] // profile['max_positions']:,} FCFA")
     print(f"{'='*74}")
 
     if open_rows:
@@ -390,33 +408,43 @@ async def report(session, portfolio_id: int) -> None:
           f"   (dont {realized:+,.0f} realises)")
 
 
-async def main(dry: bool) -> None:
+async def run_profile(session, profile: dict, dry: bool) -> None:
+    """Traite un portefeuille : cloture, ouverture, rapport."""
+    pid, cash = await ensure_portfolio(session, profile, dry)
+    if pid == -1:
+        print(f"\n  {profile['name']} : pas encore cree "
+              f"(lancer sans --report pour l'initialiser).")
+        return
+
+    closed = await close_due_positions(session, pid, dry)
+    for c in closed:
+        print(f"  [SORTIE {c['reason']:<8}] {c['ticker']:<7} "
+              f"{c['entry']:,.0f} -> {c['exit']:,.0f} le {c['date']}  "
+              f"{c['pnl']:+,.0f} FCFA ({c['pct']:+.1f}%)")
+
+    cash = (
+        await session.execute(
+            text("SELECT current_cash_xof FROM portfolios WHERE id = :p"),
+            {"p": pid},
+        )
+    ).scalar()
+
+    opened = await open_new_positions(session, pid, float(cash), profile, dry)
+    for o in opened:
+        print(f"  [ENTREE           ] {o['ticker']:<7} "
+              f"{o['qty']} x {o['price']:,.0f} le {o['date']}  "
+              f"stop {o['stop']:,.0f}  conviction {o['prob']:.0%}")
+
+    if not closed and not opened:
+        print(f"\n  {profile['name']} : aucun mouvement aujourd'hui.")
+
+    await report(session, pid, profile)
+
+
+async def main(dry: bool, profile_keys: list[str]) -> None:
     async with db_session() as session:
-        pid, cash = await ensure_portfolio(session)
-
-        closed = await close_due_positions(session, pid, dry)
-        for c in closed:
-            print(f"  [SORTIE {c['reason']:<8}] {c['ticker']:<7} "
-                  f"{c['entry']:,.0f} -> {c['exit']:,.0f} le {c['date']}  "
-                  f"{c['pnl']:+,.0f} FCFA ({c['pct']:+.1f}%)")
-
-        cash = (
-            await session.execute(
-                text("SELECT current_cash_xof FROM portfolios WHERE id = :p"),
-                {"p": pid},
-            )
-        ).scalar()
-
-        opened = await open_new_positions(session, pid, float(cash), dry)
-        for o in opened:
-            print(f"  [ENTREE           ] {o['ticker']:<7} "
-                  f"{o['qty']} x {o['price']:,.0f} le {o['date']}  "
-                  f"stop {o['stop']:,.0f}  conviction {o['prob']:.0%}")
-
-        if not closed and not opened:
-            print("\n  Aucun mouvement aujourd'hui.")
-
-        await report(session, pid)
+        for key in profile_keys:
+            await run_profile(session, PROFILES[key], dry)
 
     if dry:
         print("\n  MODE RAPPORT : aucune modification enregistree.")
@@ -428,5 +456,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--report", action="store_true",
                         help="Afficher l'etat sans rien modifier")
+    parser.add_argument("--profile", default=DEFAULT_PROFILE,
+                        choices=list(PROFILES.keys()),
+                        help=f"Portefeuille a traiter (defaut : {DEFAULT_PROFILE})")
+    parser.add_argument("--all", action="store_true",
+                        help="Traiter tous les portefeuilles")
     args = parser.parse_args()
-    asyncio.run(main(args.report))
+    keys = list(PROFILES.keys()) if args.all else [args.profile]
+    asyncio.run(main(args.report, keys))

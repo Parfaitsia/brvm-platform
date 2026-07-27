@@ -126,3 +126,33 @@ class HealthOut(BaseModel):
     companies: int
     last_signal_date: date | None = None
     checked_at: datetime
+
+
+class PositionOut(BaseModel):
+    ticker: str
+    name: str | None = None
+    opened_at: date
+    quantity: int
+    entry_price: float
+    current_price: float
+    stop_loss: float | None = None
+    market_value: float
+    unrealized_pnl: float
+    unrealized_pct: float
+    distance_to_stop_pct: float | None = None
+
+
+class PortfolioOut(BaseModel):
+    id: int
+    name: str
+    description: str | None = None
+    initial_capital: float
+    cash: float
+    market_value: float
+    total_value: float
+    performance_pct: float
+    realized_pnl: float
+    unrealized_pnl: float
+    positions: list[PositionOut] = Field(default_factory=list)
+    closed_count: int = 0
+    win_rate: float | None = None
