@@ -156,3 +156,29 @@ class PortfolioOut(BaseModel):
     positions: list[PositionOut] = Field(default_factory=list)
     closed_count: int = 0
     win_rate: float | None = None
+
+
+class NewsInterpretationOut(BaseModel):
+    """Lecture pedagogique d'une publication boursiere."""
+
+    code: str
+    label: str
+    tone: str           # positif / negatif / neutre / a surveiller
+    score: float        # -1 a +1
+    quoi: str           # ce que c'est
+    effet: str          # effet typique sur le cours, et pourquoi
+    action: str         # ce que ca implique concretement
+    contexte: list[str] = Field(default_factory=list)
+
+
+class NewsOut(BaseModel):
+    id: int
+    ticker: str | None = None
+    company_name: str | None = None
+    title: str
+    summary: str | None = None
+    url: str
+    published_at: datetime
+    feed: str | None = None
+    is_communique: bool = False
+    interpretation: NewsInterpretationOut | None = None

@@ -155,6 +155,45 @@ h2{
 .tag.HIGH{border-color:var(--jade);color:var(--jade)}
 .tag.MEDIUM{border-color:var(--gold);color:var(--gold)}
 
+/* ---------- actualites ---------- */
+.news-flag{
+  display:inline-flex;align-items:center;gap:.3rem;font-family:var(--mono);
+  font-size:.63rem;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--gold);margin-top:.55rem
+}
+.news-flag::before{content:'';width:5px;height:5px;background:var(--gold);border-radius:50%}
+.news-list{display:flex;flex-direction:column;gap:1px;background:var(--line)}
+.news-row{background:var(--ink-2);padding:.7rem 1rem;display:block;
+  text-decoration:none;color:inherit}
+.news-row:hover{background:var(--ink-3)}
+.news-meta{display:flex;gap:.7rem;align-items:baseline;font-family:var(--mono);
+  font-size:.66rem;color:var(--muted);margin-bottom:.2rem}
+.news-tk{color:var(--paper);font-weight:600;letter-spacing:.04em}
+.news-kind{border:1px solid var(--line);padding:0 .3rem;letter-spacing:.08em}
+.news-kind.off{border-color:var(--gold);color:var(--gold)}
+.news-t{font-size:.85rem;line-height:1.35}
+.news-s{font-size:.78rem;color:var(--muted);margin-top:.2rem}
+.news-read{
+  margin-top:.55rem;padding-left:.75rem;border-left:2px solid var(--line);
+  font-size:.78rem;line-height:1.45;color:#B8B4AC
+}
+.news-read.positif{border-left-color:var(--jade)}
+.news-read.negatif{border-left-color:var(--clay)}
+.news-read.surveiller{border-left-color:var(--gold)}
+.news-read b{color:var(--paper);font-weight:500}
+.news-read p{margin-bottom:.3rem}
+.news-read .act{color:var(--muted);font-style:italic}
+.tone-badge{
+  font-family:var(--mono);font-size:.6rem;letter-spacing:.08em;
+  text-transform:uppercase;padding:0 .3rem;border:1px solid var(--line);color:var(--muted)
+}
+.tone-badge.positif{border-color:var(--jade);color:var(--jade)}
+.tone-badge.negatif{border-color:var(--clay);color:var(--clay)}
+.tone-badge.surveiller{border-color:var(--gold);color:var(--gold)}
+.sheet-news{margin-top:1.5rem}
+.sheet-news h3{font-family:var(--display);font-weight:600;font-size:.85rem;
+  margin-bottom:.6rem;padding-bottom:.35rem;border-bottom:1px solid var(--line)}
+
 /* ---------- panneau detail ---------- */
 .panel{
   position:fixed;inset:0;background:rgba(10,13,25,.82);z-index:50;
@@ -239,6 +278,15 @@ h2{
     <div class="moves" id="moves"></div>
   </section>
 
+  <section class="block">
+    <div class="block-head">
+      <h2>Actualités et communiqués</h2>
+      <span class="count" id="newsCount"></span>
+    </div>
+    <p class="note">Publications officielles des sociétés et actualités de marché, avec une lecture de leur effet probable sur le cours. Le modèle n'en tient pas compte : c'est à toi de les intégrer à ta décision.</p>
+    <div class="news-list" id="newsList"></div>
+  </section>
+
   <p class="foot">
     Aide à la décision produite par un modèle statistique entraîné sur l'historique 2015-2026.
     Ce n'est pas un conseil en investissement : l'investissement en bourse comporte un risque
@@ -263,7 +311,7 @@ h2{
 
 <script>
 const API = '/api/v1';
-const state = { quotes: [], signals: [], chart: null };
+const state = { quotes: [], signals: [], chart: null, newsByTicker: {} };
 
 const fmt = n => Number(n).toLocaleString('fr-FR', {maximumFractionDigits:0});
 const pct = n => (n>0?'+':'') + Number(n).toFixed(2) + ' %';
@@ -281,12 +329,14 @@ function frDate(iso){
 }
 
 async function boot(){
-  let summary, quotes, signals, moves, status, folios;
+  let summary, quotes, signals, moves, status, folios, newsAll, newsByTk;
   try {
-    [summary, quotes, signals, moves, status, folios] = await Promise.all([
-      get('/market/summary'), get('/market/quotes'), get('/signals/buy'),
-      get('/explanations?limit=25'), get('/status'), get('/portfolio')
-    ]);
+    [summary, quotes, signals, moves, status, folios, newsAll, newsByTk] =
+      await Promise.all([
+        get('/market/summary'), get('/market/quotes'), get('/signals/buy'),
+        get('/explanations?limit=25'), get('/status'), get('/portfolio'),
+        get('/news?days=14&limit=30'), get('/news/by-ticker?days=30')
+      ]);
   } catch(e){
     document.getElementById('breadth').innerHTML =
       '<span>Impossible de joindre l\'API. Vérifier que le serveur tourne : ' +
@@ -306,8 +356,10 @@ async function boot(){
     `<span><b>${summary.unchanged}</b> inchangées</span>` +
     `<span>${fmt(summary.total_value_xof/1e6)} M FCFA échangés</span>` + staleHtml;
 
+  state.newsByTicker = newsByTk || {};
   renderConvictions(signals);
   renderPortfolios(folios);
+  renderNews(newsAll);
   renderCote(quotes, signals);
   renderMoves(moves);
 }
@@ -332,8 +384,76 @@ function renderConvictions(signals){
       <div class="conv-row"><span>cours</span><b>${fmt(s.entry_price)}</b></div>
       <div class="conv-row"><span>stop</span><b>${fmt(s.stop_loss)}${
         dist!==null ? ' · '+dist.toFixed(0)+' %' : ''}</b></div>
+      ${newsFlag(s.ticker)}
     </button>`;
   }).join('');
+}
+
+function recentNews(ticker, days){
+  const list = state.newsByTicker[ticker] || [];
+  if(!days) return list;
+  const limit = Date.now() - days*864e5;
+  return list.filter(n => new Date(n.published_at).getTime() >= limit);
+}
+
+function newsFlag(ticker){
+  const n = recentNews(ticker, 30);
+  if(!n.length) return '';
+  const off = n.filter(x => x.is_communique).length;
+  const label = off
+    ? `${off} communiqué${off>1?'s':''}`
+    : `${n.length} actualité${n.length>1?'s':''}`;
+  return `<div class="news-flag">${label}</div>`;
+}
+
+function toneClass(tone){
+  if(tone === 'positif') return 'positif';
+  if(tone === 'negatif') return 'negatif';
+  if(tone === 'a surveiller') return 'surveiller';
+  return '';
+}
+
+function newsRow(n, withReading){
+  const d = new Date(n.published_at);
+  const when = d.toLocaleDateString('fr-FR', {day:'2-digit', month:'short'});
+  const kind = n.is_communique
+    ? '<span class="news-kind off">officiel</span>'
+    : '<span class="news-kind">marché</span>';
+  const i = n.interpretation;
+  const tc = i ? toneClass(i.tone) : '';
+
+  let reading = '';
+  if(i && withReading !== false){
+    const ctx = (i.contexte || []).map(c => `<p>${c}</p>`).join('');
+    reading = `<div class="news-read ${tc}">
+      <p><b>${i.label} :</b> ${i.quoi}</p>
+      <p>${i.effet}</p>
+      ${ctx}
+      <p class="act">${i.action}</p>
+    </div>`;
+  }
+
+  return `<a class="news-row" href="${n.url}" target="_blank" rel="noopener">
+    <div class="news-meta">
+      ${n.ticker ? `<span class="news-tk">${n.ticker}</span>` : ''}
+      ${kind}
+      ${i ? `<span class="tone-badge ${tc}">${i.tone}</span>` : ''}
+      <span>${when}</span>
+    </div>
+    <div class="news-t">${n.title}</div>
+    ${n.summary ? `<div class="news-s">${n.summary.slice(0,150)}…</div>` : ''}
+    ${reading}
+  </a>`;
+}
+
+function renderNews(items){
+  const box = document.getElementById('newsList');
+  document.getElementById('newsCount').textContent =
+    items.length ? items.length + ' publications' : '';
+  box.innerHTML = items.length
+    ? items.map(newsRow).join('')
+    : '<p class="empty">Aucune actualité récente. Lancer ' +
+      '<code>python scripts/collect_news.py</code>.</p>';
 }
 
 function renderPortfolios(folios){
@@ -472,8 +592,13 @@ async function openTicker(tk){
     .map(([k,v]) => `<div class="metric"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
 
   const sig = state.signals.find(s => s.ticker === tk);
-  if(sig) document.getElementById('sheetRationale').innerHTML =
-    `<p class="rationale">${sig.rationale}</p>`;
+  const news = recentNews(tk);
+  let extra = sig ? `<p class="rationale">${sig.rationale}</p>` : '';
+  if(news.length){
+    extra += `<div class="sheet-news"><h3>Actualités récentes</h3>
+      <div class="news-list">${news.slice(0,6).map(newsRow).join('')}</div></div>`;
+  }
+  document.getElementById('sheetRationale').innerHTML = extra;
 
   drawChart(series);
 }
