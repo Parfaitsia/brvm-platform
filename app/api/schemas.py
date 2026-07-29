@@ -182,3 +182,8 @@ class NewsOut(BaseModel):
     feed: str | None = None
     is_communique: bool = False
     interpretation: NewsInterpretationOut | None = None
+    # Resume redige a partir du contenu integral (article ou PDF).
+    # sentiment_label n'est renseigne que si ce resume existe.
+    sentiment_label: str | None = None
+    sentiment_score: float | None = None
+    is_enriched: bool = False

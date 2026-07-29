@@ -60,6 +60,7 @@ python scripts\run_paper_portfolio.py --all >> "%LOGFILE%" 2>&1
 
 echo [%date% %time%] --- Actualites --- >> "%LOGFILE%"
 python scripts\collect_news.py >> "%LOGFILE%" 2>&1
+python scripts\enrich_news.py --limit 10 >> "%LOGFILE%" 2>&1
 
 echo [%date% %time%] === Fin pipeline === >> "%LOGFILE%"
 call deactivate

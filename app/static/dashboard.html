@@ -190,6 +190,19 @@ h2{
 .tone-badge.positif{border-color:var(--jade);color:var(--jade)}
 .tone-badge.negatif{border-color:var(--clay);color:var(--clay)}
 .tone-badge.surveiller{border-color:var(--gold);color:var(--gold)}
+.news-sum{
+  margin-top:.5rem;font-size:.82rem;line-height:1.5;color:#C9C5BC
+}
+.news-src{
+  display:inline-block;font-family:var(--mono);font-size:.58rem;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+  border:1px solid var(--line);padding:0 .3rem;margin-bottom:.35rem
+}
+.news-rule{
+  margin-top:.5rem;padding-left:.75rem;border-left:2px solid var(--line);
+  font-size:.75rem;line-height:1.45;color:var(--muted)
+}
+.news-rule b{color:#B8B4AC;font-weight:500}
 .sheet-news{margin-top:1.5rem}
 .sheet-news h3{font-family:var(--display);font-weight:600;font-size:.85rem;
   margin-bottom:.6rem;padding-bottom:.35rem;border-bottom:1px solid var(--line)}
@@ -283,7 +296,7 @@ h2{
       <h2>Actualités et communiqués</h2>
       <span class="count" id="newsCount"></span>
     </div>
-    <p class="note">Publications officielles des sociétés et actualités de marché, avec une lecture de leur effet probable sur le cours. Le modèle n'en tient pas compte : c'est à toi de les intégrer à ta décision.</p>
+    <p class="note">Publications officielles et actualités de marché, résumées à partir du document intégral. Les modèles de prédiction n'en tiennent pas compte : c'est à toi de les intégrer à ta décision.</p>
     <div class="news-list" id="newsList"></div>
   </section>
 
@@ -407,9 +420,10 @@ function newsFlag(ticker){
 }
 
 function toneClass(tone){
-  if(tone === 'positif') return 'positif';
-  if(tone === 'negatif') return 'negatif';
-  if(tone === 'a surveiller') return 'surveiller';
+  const t = (tone || '').toLowerCase();
+  if(t === 'positif') return 'positif';
+  if(t === 'negatif' || t === 'négatif') return 'negatif';
+  if(t === 'a surveiller') return 'surveiller';
   return '';
 }
 
@@ -420,29 +434,45 @@ function newsRow(n, withReading){
     ? '<span class="news-kind off">officiel</span>'
     : '<span class="news-kind">marché</span>';
   const i = n.interpretation;
-  const tc = i ? toneClass(i.tone) : '';
 
-  let reading = '';
-  if(i && withReading !== false){
+  // Deux lectures complementaires :
+  //  - le resume, redige a partir du contenu integral (chiffres, faits)
+  //  - la regle, qui explique le TYPE de publication et son effet mecanique
+  // Le badge reflete le resume quand il existe, sinon la regle.
+  const tone = n.sentiment_label
+    ? n.sentiment_label.toLowerCase()
+    : (i ? i.tone : '');
+  const tc = toneClass(tone === 'negatif' ? 'negatif'
+                     : tone === 'positif' ? 'positif' : tone);
+
+  let body = '';
+  if(n.is_enriched && n.summary){
+    body = `<span class="news-src">résumé du document</span>
+            <div class="news-sum">${n.summary}</div>`;
+    if(i && i.code !== 'ACTUALITE' && i.code !== 'AUTRE' && withReading !== false){
+      body += `<div class="news-rule"><b>${i.label} :</b> ${i.effet}</div>`;
+    }
+  } else if(i && withReading !== false){
     const ctx = (i.contexte || []).map(c => `<p>${c}</p>`).join('');
-    reading = `<div class="news-read ${tc}">
+    body = `<div class="news-read ${tc}">
       <p><b>${i.label} :</b> ${i.quoi}</p>
       <p>${i.effet}</p>
       ${ctx}
       <p class="act">${i.action}</p>
     </div>`;
+  } else if(n.summary){
+    body = `<div class="news-s">${n.summary.slice(0,160)}…</div>`;
   }
 
   return `<a class="news-row" href="${n.url}" target="_blank" rel="noopener">
     <div class="news-meta">
       ${n.ticker ? `<span class="news-tk">${n.ticker}</span>` : ''}
       ${kind}
-      ${i ? `<span class="tone-badge ${tc}">${i.tone}</span>` : ''}
+      ${tone ? `<span class="tone-badge ${tc}">${tone}</span>` : ''}
       <span>${when}</span>
     </div>
     <div class="news-t">${n.title}</div>
-    ${n.summary ? `<div class="news-s">${n.summary.slice(0,150)}…</div>` : ''}
-    ${reading}
+    ${body}
   </a>`;
 }
 

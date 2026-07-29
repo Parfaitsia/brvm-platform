@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/v1/news", tags=["news"])
 
 SELECT_SQL = """
     SELECT n.id, c.ticker, c.name, n.title, n.summary, n.source_url,
-           n.published_at, n.topics
+           n.published_at, n.topics, n.sentiment_label, n.sentiment_score
     FROM news n LEFT JOIN companies c ON c.id = n.company_id
 """
 
@@ -30,6 +30,9 @@ def _to_out(r) -> NewsOut:
         feed=topics[0] if topics else None,
         is_communique=is_comm,
         interpretation=NewsInterpretationOut(**e),
+        sentiment_label=r[8],
+        sentiment_score=float(r[9]) if r[9] is not None else None,
+        is_enriched=r[8] is not None,
     )
 
 
