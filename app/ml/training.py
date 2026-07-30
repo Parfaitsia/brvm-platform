@@ -24,6 +24,46 @@ from app.ml.dataset import HORIZONS
 LABEL_NAMES = {0: "DOWN", 1: "FLAT", 2: "UP"}
 
 
+# ----------------------------------------------------------------------------
+# Configuration du modele
+#
+# CONFIGURATION VALIDEE DE BOUT EN BOUT. Ne pas modifier sans repasser le
+# backtest complet : la chaine entiere en depend, notamment le seuil de
+# conviction de 70 % defini dans app/ml/strategy.py.
+#
+# Historique des essais (juillet 2026) :
+#
+# 1. Foret aleatoire 200/4 — ecartee.
+#    Legerement plus reguliere (ecart-type 1,6 contre 3,1) mais elle moyenne
+#    200 arbres, ce qui lisse les probabilites : maximum ~51 %, donc AUCUN
+#    signal au seuil de 70 %.
+#
+# 2. XGBoost 80 arbres / profondeur 3 / reg_lambda 10 — ecartee.
+#    Meilleure precision (37,2 % contre 36,0 %) mais probabilites resserrees
+#    (maximum 66 %). Apres recalibration du seuil a 0,473, le backtest donne
+#    +5,7 %/an et un alpha de -53 points, contre +12,1 %/an et +40 points
+#    pour la configuration ci-dessous. Le trade STBC +803 %, qui portait 40 %
+#    du resultat, n'etait plus selectionne.
+#
+# LECON : la precision de classement ne mesure pas la valeur economique. Un
+# modele peut mieux classer en moyenne tout en manquant les rares
+# opportunites qui font la performance d'une strategie asymetrique.
+#
+# Reserve connue : avec ~1 360 observations reellement independantes
+# (scripts/analyze_reliability.py), cette configuration est trop complexe au
+# regard de la matiere disponible et memorise probablement une part du bruit.
+# Une simplification reste souhaitable, mais elle devra etre validee sur le
+# BACKTEST, pas sur la precision.
+# ----------------------------------------------------------------------------
+MODEL_PARAMS = dict(
+    n_estimators=300,
+    max_depth=5,
+    learning_rate=0.05,
+    subsample=0.8,
+    colsample_bytree=0.8,
+)
+
+
 @dataclass
 class FoldResult:
     fold: int
@@ -82,22 +122,22 @@ def walk_forward_splits(
 
 
 def train_xgb(X_train, y_train, seed: int = 42):
-    """Entraine un XGBoost multi-classes avec poids de classes equilibres."""
+    """Entraine le modele de production (XGBoost multi-classes).
+
+    Les poids d'echantillon equilibrent les trois classes : sans cela le
+    modele privilegierait la classe majoritaire.
+    """
     from xgboost import XGBClassifier
 
     weights = compute_sample_weight("balanced", y_train)
     model = XGBClassifier(
-        n_estimators=300,
-        max_depth=5,
-        learning_rate=0.05,
-        subsample=0.8,
-        colsample_bytree=0.8,
         objective="multi:softprob",
         num_class=3,
         eval_metric="mlogloss",
         random_state=seed,
         n_jobs=-1,
         tree_method="hist",
+        **MODEL_PARAMS,
     )
     model.fit(X_train, y_train, sample_weight=weights, verbose=False)
     return model

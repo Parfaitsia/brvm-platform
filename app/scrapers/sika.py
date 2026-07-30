@@ -1,11 +1,19 @@
-"""Scraper Sika Finance — source de secours pour les prix BRVM.
+"""Scraper Sika Finance — source complementaire des prix BRVM.
 
 URL : https://www.sikafinance.com/marches/aaz
-Sika est un agrégateur fiable, utilisé comme fallback si BRVM officiel down.
+Sika apporte le high/low que la page officielle BRVM ne publie pas.
 
-ATTENTION : la colonne 0 contient le NOM COMPLET de la société,
-pas le ticker. Le mapping NAME_TO_TICKER ci-dessous gère la conversion.
-Les sociétés non listées sont skipées (sans bloquer).
+ATTENTION : la premiere colonne contient le NOM COMPLET de la societe tel
+que Sika l'affiche, pas le ticker. Le dictionnaire NAME_TO_TICKER assure la
+correspondance. Les noms proviennent du tableau "BRVM : Les actions cotees"
+de Sika ; ils different parfois de la denomination officielle BRVM, notamment
+apres un changement de raison sociale :
+
+    Sika "CROWN SIEM"  ->  BRVM "EVIOSYS PACKAGING SIEM"  ->  SEMC
+    Sika "ERIUM"       ->  BRVM "ERIUM COTE D'IVOIRE"     ->  SIVC
+
+Mapper ces noms vers de nouveaux tickers (CRSC, ERIM) creait des societes
+fantomes recevant chaque jour la meme cotation que l'originale.
 """
 
 from __future__ import annotations
@@ -24,13 +32,15 @@ from app.scrapers.base import BaseScraper, ParseError, ScraperError, random_user
 logger = get_logger(__name__)
 
 SIKA_URL = "https://www.sikafinance.com/marches/aaz"
+# La page contient DEUX tableaux : tbl1a pour les indices, tbl1 pour les
+# actions. Sans le suffixe .tbl1 on recupere les indices.
 TABLE_SELECTOR = "table.tablesorter.tbl1"
 
 
 # ============================================================================
-# Mapping NOM_COMPLET → TICKER
-# Source : référentiel BRVM 2026, à enrichir au fur et à mesure.
-# Si une société manque ici, sa ligne sera skip par le parser Sika.
+# Nom affiche par Sika -> ticker BRVM
+# Releve sur le tableau "BRVM : Les actions cotees" et sur le menu deroulant
+# du site. Les 48 valeurs de la cote y figurent.
 # ============================================================================
 NAME_TO_TICKER: dict[str, str] = {
     "AFRICA GLOBAL LOGISTICS": "SDSC",
@@ -46,54 +56,83 @@ NAME_TO_TICKER: dict[str, str] = {
     "CFAO CI": "CFAC",
     "CIE CI": "CIEC",
     "CORIS BANK INTERNATIONAL BF": "CBIBF",
-    "CROWN SIEM": "CRSC",
+    "CROWN SIEM": "SEMC",          # ex-Crown Siem, devenue Eviosys Packaging
     "ECOBANK CI": "ECOC",
+    "ERIUM": "SIVC",               # ex-Sivom, renommee Erium
     "ETI TG": "ETIT",
-    "ERIUM": "ERIM",
     "FILTISAC CI": "FTSC",
     "LOTERIE NATIONALE DU BENIN": "LNBB",
     "MOVIS CI": "MOVI",
     "NEI CEDA CI": "NEIC",
     "NESTLE CI": "NTLC",
     "NSIA BANQUE": "NSBC",
+    "ONATEL BF": "ONTBF",
     "ORAGROUP TOGO": "ORGT",
-    "PALM COTE D'IVOIRE": "PALC",
-    "TRACTAFRIC MOTORS COTE D'IVOIRE": "PRSC",
-    "SAFCA COTE D'IVOIRE": "SAFC",
-    "SUCRIVOIRE COTE D'IVOIRE": "SCRC",
-    "SODE COTE D'IVOIRE": "SDCC",
+    "ORANGE CI": "ORAC",
+    "PALMCI": "PALC",
+    "SAFCA CI": "SAFC",
+    "SAPH CI": "SPHC",
+    "SERVAIR ABIDJAN CI": "ABJC",
+    "SETAO CI": "STAC",
+    "SGBCI": "SGBC",
+    "SICABLE CI": "CABC",
+    "SICOR": "SICC",
+    "SITAB": "STBC",
+    "SMB CI": "SMBC",
+    "SOCIETE IVOIRIENNE DE BANQUE CI": "SIBC",
+    "SODECI": "SDCC",
+    "SOGB": "SOGC",
+    "SOLIBRA CI": "SLBC",
+    "SONATEL": "SNTS",
+    "SUCRIVOIRE": "SCRC",
+    "TOTAL CI": "TTLC",
+    "TOTAL SENEGAL": "TTLS",
+    "TRACTAFRIC MOTORS CI": "PRSC",
+    "UNILEVER CI": "UNLC",
+    "UNIWAX CI": "UNXC",
+    "VIVO ENERGY CI": "SHEC",
+}
+
+# Variantes rencontrees : anciennes denominations ou libelles plus longs.
+# Elles pointent vers le meme ticker que la forme courante.
+NAME_ALIASES: dict[str, str] = {
     "EVIOSYS PACKAGING SIEM COTE D'IVOIRE": "SEMC",
+    "EVIOSYS PACKAGING SIEM": "SEMC",
+    "ERIUM COTE D'IVOIRE": "SIVC",
+    "SIVOM COTE D'IVOIRE": "SIVC",
+    "SONATEL SENEGAL": "SNTS",
     "SOCIETE GENERALE COTE D'IVOIRE": "SGBC",
     "VIVO ENERGY COTE D'IVOIRE": "SHEC",
-    "SOCIETE IVOIRIENNE DE BANQUE COTE D'IVOIRE": "SIBC",
-    "SICOR COTE D'IVOIRE": "SICC",
-    "ERIUM COTE D'IVOIRE": "SIVC",
-    "SOLIBRA COTE D'IVOIRE": "SLBC",
-    "SMB COTE D'IVOIRE": "SMBC",
-    "SONATEL SENEGAL": "SNTS",
+    "TOTALENERGIES MARKETING COTE D'IVOIRE": "TTLC",
+    "TOTALENERGIES MARKETING SENEGAL": "TTLS",
+    "SUCRIVOIRE COTE D'IVOIRE": "SCRC",
+    "PALM COTE D'IVOIRE": "PALC",
+    "SODE COTE D'IVOIRE": "SDCC",
     "SOGB COTE D'IVOIRE": "SOGC",
     "SAPH COTE D'IVOIRE": "SPHC",
     "SETAO COTE D'IVOIRE": "STAC",
     "SITAB COTE D'IVOIRE": "STBC",
-    "TOTALENERGIES MARKETING COTE D'IVOIRE": "TTLC",
-    "TOTALENERGIES MARKETING SENEGAL": "TTLS",
+    "SMB COTE D'IVOIRE": "SMBC",
+    "SICOR COTE D'IVOIRE": "SICC",
+    "SOLIBRA COTE D'IVOIRE": "SLBC",
+    "SAFCA COTE D'IVOIRE": "SAFC",
     "UNILEVER COTE D'IVOIRE": "UNLC",
     "UNIWAX COTE D'IVOIRE": "UNXC",
+    "TRACTAFRIC MOTORS COTE D'IVOIRE": "PRSC",
+    "SOCIETE IVOIRIENNE DE BANQUE COTE D'IVOIRE": "SIBC",
 }
+
+_ALL_NAMES: dict[str, str] = {**NAME_TO_TICKER, **NAME_ALIASES}
 
 
 def _name_to_ticker(name: str) -> str | None:
-    """Mapping nom complet société → ticker BRVM. None si inconnu."""
-    cleaned = name.strip().upper()
-    if cleaned in NAME_TO_TICKER:
-        return NAME_TO_TICKER[cleaned]
-    # Fallback : essayer sans espaces multiples
-    normalized = " ".join(cleaned.split())
-    return NAME_TO_TICKER.get(normalized)
+    """Nom complet affiche par Sika -> ticker BRVM. None si inconnu."""
+    normalized = " ".join(name.strip().upper().split())
+    return _ALL_NAMES.get(normalized)
 
 
 def _parse_decimal(text: str) -> Decimal | None:
-    """Parse un nombre formaté Sika."""
+    """Parse un nombre formate par Sika (espaces, virgule decimale)."""
     if not text or text.strip() in ("-", "—", "N/A", ""):
         return None
     cleaned = text.replace("\xa0", "").replace(" ", "").replace(",", ".").strip()
@@ -107,7 +146,7 @@ def _parse_decimal(text: str) -> Decimal | None:
 
 
 def _parse_int(text: str) -> int | None:
-    """Parse un entier formaté Sika."""
+    """Parse un entier formate par Sika."""
     if not text:
         return None
     cleaned = text.replace("\xa0", "").replace(" ", "").strip()
@@ -121,7 +160,7 @@ def _parse_int(text: str) -> int | None:
 
 
 class SikaScraper(BaseScraper):
-    """Scraper Sika Finance (HTTP simple, pas de JS requis)."""
+    """Scraper Sika Finance (HTTP simple, pas de JavaScript requis)."""
 
     source = DataSource.SIKA
 
@@ -151,7 +190,7 @@ class SikaScraper(BaseScraper):
             raise ScraperError(f"HTTP Sika : {exc}") from exc
 
     def parse(self, html: str, trade_date: date) -> list[PriceData]:
-        """Parse Sika — structure 2026.
+        """Parse le tableau des actions cotees.
 
         Colonnes : [0] Nom, [1] Ouverture, [2] +Haut, [3] +Bas,
                    [4] Volume titres, [5] Volume XOF, [6] Dernier, [7] Variation
@@ -159,14 +198,11 @@ class SikaScraper(BaseScraper):
         soup = BeautifulSoup(html, "lxml")
         table = soup.select_one(TABLE_SELECTOR)
         if table is None:
-            raise ParseError("Aucun tableau Sika trouvé")
+            raise ParseError("Tableau des actions Sika introuvable")
 
-        rows = table.select("tbody tr")
+        rows = table.select("tbody tr") or table.find_all("tr")
         if not rows:
-            # Fallback : Sika met parfois les lignes directement dans <table>
-            rows = table.find_all("tr")
-            if not rows:
-                raise ParseError("Aucune ligne dans le tableau Sika")
+            raise ParseError("Aucune ligne dans le tableau Sika")
 
         items: list[PriceData] = []
         skipped = 0
@@ -197,22 +233,23 @@ class SikaScraper(BaseScraper):
                     skipped += 1
                     continue
 
-                price = PriceData(
-                    ticker=ticker,
-                    trade_date=trade_date,
-                    open_price=open_price,
-                    high_price=high_price,
-                    low_price=low_price,
-                    close_price=close_price,
-                    volume=volume,
-                    source=DataSource.SIKA,
-                    raw_payload={
-                        "cells": cells,
-                        "company_name": company_name,
-                        "parsed_at": datetime.now(UTC).isoformat(),
-                    },
+                items.append(
+                    PriceData(
+                        ticker=ticker,
+                        trade_date=trade_date,
+                        open_price=open_price,
+                        high_price=high_price,
+                        low_price=low_price,
+                        close_price=close_price,
+                        volume=volume,
+                        source=DataSource.SIKA,
+                        raw_payload={
+                            "cells": cells,
+                            "company_name": company_name,
+                            "parsed_at": datetime.now(UTC).isoformat(),
+                        },
+                    )
                 )
-                items.append(price)
             except (ValueError, IndexError) as exc:
                 skipped += 1
                 self._log.debug("sika_row_skip", error=str(exc), cells=cells)
@@ -225,6 +262,9 @@ class SikaScraper(BaseScraper):
             unmapped_count=len(unmapped),
         )
         if unmapped:
+            # Un nom inconnu signale soit une nouvelle cotation, soit un
+            # changement de raison sociale : dans les deux cas il faut
+            # completer NAME_TO_TICKER plutot que d'inventer un ticker.
             self._log.warning("sika_unmapped_names", names=unmapped[:10])
         if not items:
             raise ParseError("Aucune ligne valide Sika")

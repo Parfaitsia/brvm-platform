@@ -1,18 +1,19 @@
 """Telechargeur d'historique Sika Finance.
 
-Principe :
-- Sika expose /marches/download/{CODE} avec un formulaire POST (dtFrom, dtTo)
-- Limite : 1 mois par requete -> on boucle mois par mois
-- Le POST exige un __RequestVerificationToken extrait de la page (anti-CSRF)
-- CSV retourne : symbole;date;ouverture;haut;bas;cloture;volume
+Sika expose /marches/download/{CODE} avec un formulaire POST (dtFrom, dtTo)
+protege par un jeton anti-CSRF. La limite est d'un mois par requete : on
+boucle donc mois par mois.
+
+CSV retourne : symbole;date;ouverture;haut;bas;cloture;volume
+
+Le code Sika est de la forme TICKER.pays, ou le suffixe designe le pays du
+siege social : SNTS.sn pour Sonatel (Senegal), CBIBF.bf pour Coris Bank
+(Burkina), la majorite des valeurs etant ivoiriennes (.ci).
 
 Usage :
     python -m app.scrapers.sika_history --start 2015-01 --end 2026-07
-    python -m app.scrapers.sika_history --start 2024-01 --end 2024-12 --codes SNTS.sn,CBIBF.bf
+    python -m app.scrapers.sika_history --start 2024-01 --end 2024-12 --codes SNTS
     python -m app.scrapers.sika_history --start 2015-01 --end 2026-07 --resume
-
-Le telechargement est idempotent (upsert) et supporte la reprise via
-un fichier d'etat JSON (data/sika_history_state.json).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from app.core.database import close_db, db_session
 from app.core.logging import configure_logging, get_logger
 from app.repositories.prices import PriceRepository
 from app.schemas.ingestion import DataSource, PriceData
+from app.scrapers.base import random_user_agent
 
 logger = get_logger(__name__)
 
@@ -42,8 +44,12 @@ RATE_LIMIT_SECONDS = 2.5
 STATE_FILE = Path("data/sika_history_state.json")
 
 # ============================================================================
-# Mapping ticker BRVM -> code Sika (code.pays)
-# Le suffixe = pays du siege social de la societe.
+# Ticker BRVM -> code Sika (TICKER.pays du siege social)
+#
+# NE PAS ajouter d'entree pour CRSC ni ERIM : ces tickers n'existent pas a
+# la cote. Crown Siem est cotee sous SEMC, Erium sous SIVC. Les entrees
+# CRSC.ci et ERIM.ci pointaient vers des pages inexistantes et creaient des
+# societes fantomes en base.
 # ============================================================================
 SIKA_CODES: dict[str, str] = {
     # Cote d'Ivoire (.ci)
@@ -56,6 +62,7 @@ SIKA_CODES: dict[str, str] = {
     "CIEC": "CIEC.ci",   # CIE CI
     "ECOC": "ECOC.ci",   # ECOBANK CI
     "FTSC": "FTSC.ci",   # FILTISAC
+    "MOVI": "MOVI.ci",   # MOVIS CI
     "NEIC": "NEIC.ci",   # NEI CEDA
     "NTLC": "NTLC.ci",   # NESTLE CI
     "NSBC": "NSBC.ci",   # NSIA BANQUE
@@ -66,12 +73,12 @@ SIKA_CODES: dict[str, str] = {
     "SCRC": "SCRC.ci",   # SUCRIVOIRE
     "SDCC": "SDCC.ci",   # SODECI
     "SDSC": "SDSC.ci",   # AFRICA GLOBAL LOGISTICS
-    "SEMC": "SEMC.ci",   # EVIOSYS/CROWN SIEM
+    "SEMC": "SEMC.ci",   # EVIOSYS PACKAGING SIEM (ex-Crown Siem)
     "SGBC": "SGBC.ci",   # SGBCI
     "SHEC": "SHEC.ci",   # VIVO ENERGY
     "SIBC": "SIBC.ci",   # SOCIETE IVOIRIENNE DE BANQUE
     "SICC": "SICC.ci",   # SICOR
-    "SIVC": "SIVC.ci",   # ERIUM (ex-SIVOM)
+    "SIVC": "SIVC.ci",   # ERIUM (ex-Sivom)
     "SLBC": "SLBC.ci",   # SOLIBRA
     "SMBC": "SMBC.ci",   # SMB CI
     "SOGC": "SOGC.ci",   # SOGB
@@ -85,9 +92,9 @@ SIKA_CODES: dict[str, str] = {
     "SNTS": "SNTS.sn",   # SONATEL
     "TTLS": "TTLS.sn",   # TOTAL SENEGAL
     # Burkina Faso (.bf)
-    "CBIBF": "CBIBF.bf", # CORIS BANK INTERNATIONAL
-    "BOABF": "BOABF.bf", # BANK OF AFRICA BF
-    "ONTBF": "ONTBF.bf", # ONATEL BF
+    "CBIBF": "CBIBF.bf",  # CORIS BANK INTERNATIONAL
+    "BOABF": "BOABF.bf",  # BANK OF AFRICA BF
+    "ONTBF": "ONTBF.bf",  # ONATEL BF
     # Benin (.bj)
     "BOAB": "BOAB.bj",   # BANK OF AFRICA BENIN
     "BICB": "BICB.bj",   # BANQUE INTERNATIONALE POUR LE COMMERCE DU BENIN
@@ -99,15 +106,11 @@ SIKA_CODES: dict[str, str] = {
     # Togo (.tg)
     "ETIT": "ETIT.tg",   # ECOBANK TRANSNATIONAL
     "ORGT": "ORGT.tg",   # ORAGROUP
-    # Autres (a verifier si echec)
-    "CRSC": "CRSC.ci",   # CROWN SIEM
-    "ERIM": "ERIM.ci",   # ERIUM
-    "MOVI": "MOVI.ci",   # MOVIS
+    # Senegal (.sn) — autres
+    "BOAS": "BOAS.sn",   # BANK OF AFRICA SENEGAL
 }
 
-TOKEN_RE = re.compile(
-    r'name="__RequestVerificationToken"[^>]*value="([^"]+)"'
-)
+TOKEN_RE = re.compile(r'name="__RequestVerificationToken"[^>]*value="([^"]+)"')
 
 
 def _parse_decimal(text: str) -> Decimal | None:
@@ -133,7 +136,6 @@ def _month_range(start_ym: str, end_ym: str) -> list[tuple[date, date]]:
             day=calendar.monthrange(current.year, current.month)[1]
         )
         months.append((current, min(last_day, end)))
-        # Mois suivant
         if current.month == 12:
             current = current.replace(year=current.year + 1, month=1)
         else:
@@ -144,14 +146,19 @@ def _month_range(start_ym: str, end_ym: str) -> list[tuple[date, date]]:
 class SikaHistoryDownloader:
     """Telecharge l'historique OHLCV mois par mois depuis Sika."""
 
-    def __init__(self, rate_limit: float = RATE_LIMIT_SECONDS) -> None:
+    def __init__(
+        self,
+        rate_limit: float = RATE_LIMIT_SECONDS,
+        tickers_filter: set[str] | None = None,
+    ) -> None:
         self.rate_limit = rate_limit
+        self.tickers_filter = (
+            {t.upper() for t in tickers_filter} if tickers_filter else None
+        )
         self._log = logger.bind(component="SikaHistoryDownloader")
         self._client: httpx.AsyncClient | None = None
         self._state: dict = {"done": []}
 
-    # ------------------------------------------------------------------
-    # Etat / reprise
     # ------------------------------------------------------------------
     def _load_state(self) -> None:
         if STATE_FILE.exists():
@@ -170,10 +177,8 @@ class SikaHistoryDownloader:
         self._save_state()
 
     # ------------------------------------------------------------------
-    # HTTP
-    # ------------------------------------------------------------------
     async def _get_token(self, url: str) -> str | None:
-        """Charge la page et extrait le __RequestVerificationToken."""
+        """Charge la page et extrait le jeton anti-CSRF."""
         assert self._client is not None
         r = await self._client.get(url)
         r.raise_for_status()
@@ -201,23 +206,19 @@ class SikaHistoryDownloader:
         r.raise_for_status()
 
         text = r.text
-        # Si la reponse est la page HTML (pas un CSV), c'est un echec
         if text.lstrip().startswith("<!DOCTYPE") or "<html" in text[:200].lower():
             return None
         return text
 
     # ------------------------------------------------------------------
-    # Parsing CSV
-    # ------------------------------------------------------------------
     def _parse_csv(self, csv_text: str, ticker: str) -> list[PriceData]:
-        """Parse le CSV Sika : symbole;date;ouverture;haut;bas;cloture;volume."""
+        """Parse le CSV : symbole;date;ouverture;haut;bas;cloture;volume."""
         items: list[PriceData] = []
         reader = csv.reader(io.StringIO(csv_text), delimiter=";")
 
         for row in reader:
             if len(row) < 7:
                 continue
-            # Skip header
             if row[1].strip().lower() == "date":
                 continue
             try:
@@ -231,7 +232,8 @@ class SikaHistoryDownloader:
                 if close_p is None or close_p <= 0:
                     continue
 
-                # Garde-fou OHLC (Sika est generalement coherent mais prudence)
+                # Garde-fou OHLC : la contrainte en base exige
+                # high >= close >= low
                 if high_p is not None and high_p < close_p:
                     high_p = close_p
                 if low_p is not None and low_p > close_p:
@@ -255,8 +257,6 @@ class SikaHistoryDownloader:
         return items
 
     # ------------------------------------------------------------------
-    # Pilotage
-    # ------------------------------------------------------------------
     async def run(
         self,
         start_ym: str,
@@ -264,7 +264,7 @@ class SikaHistoryDownloader:
         tickers: list[str] | None = None,
         resume: bool = False,
     ) -> dict:
-        """Boucle valeurs x mois, telecharge, parse, upsert."""
+        """Boucle valeurs x mois : telecharge, parse, enregistre."""
         if resume:
             self._load_state()
 
@@ -285,10 +285,7 @@ class SikaHistoryDownloader:
         stats = {"downloaded": 0, "skipped": 0, "empty": 0, "errors": 0, "prices": 0}
 
         headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-            ),
+            "User-Agent": random_user_agent(),
             "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
             "Accept-Language": "fr-FR,fr;q=0.9",
         }
@@ -336,7 +333,6 @@ class SikaHistoryDownloader:
                             month=m_start.strftime("%Y-%m"),
                             status=exc.response.status_code,
                         )
-                        # 429 -> pause longue
                         if exc.response.status_code == 429:
                             self._log.warning("rate_limited_pausing_120s")
                             await asyncio.sleep(120)
@@ -365,7 +361,10 @@ async def _main_async(args: argparse.Namespace) -> None:
         if args.codes
         else None
     )
-    downloader = SikaHistoryDownloader(rate_limit=args.rate_limit)
+    downloader = SikaHistoryDownloader(
+        rate_limit=args.rate_limit,
+        tickers_filter=set(tickers) if tickers else None,
+    )
     stats = await downloader.run(
         start_ym=args.start,
         end_ym=args.end,
@@ -381,7 +380,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Telechargeur historique Sika")
     parser.add_argument("--start", required=True, help="Mois debut (YYYY-MM)")
     parser.add_argument("--end", required=True, help="Mois fin (YYYY-MM)")
-    parser.add_argument("--codes", help="Tickers BRVM separes par virgule (defaut: tous)")
+    parser.add_argument("--codes", help="Tickers BRVM separes par virgule")
     parser.add_argument("--rate-limit", type=float, default=RATE_LIMIT_SECONDS)
     parser.add_argument(
         "--resume",

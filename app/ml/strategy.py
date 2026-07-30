@@ -22,7 +22,13 @@ STRATEGY_VERSION = "v1.1.0"
 CONFIG: dict = {
     "horizon": "90d",          # horizon de reference pour la decision
     "horizon_days": 90,
-    "threshold_up": 0.70,      # conviction minimale pour un BUY
+    "threshold_up": 0.70,      # conviction minimale pour un BUY.
+                           # ATTENTION : ce seuil decrit une position
+                           # dans la distribution des probabilites du
+                           # modele defini dans app/ml/training.py.
+                           # Tout changement de modele le rend caduc :
+                           # lancer scripts/check_probabilities.py apres
+                           # chaque modification.
     "holding_days": 180,       # duree de detention cible (seances)
     "stop_atr_mult": 3.0,      # distance du stop en multiples d'ATR
     "min_stop_pct": 0.30,      # plancher du stop (l'ATR BRVM est ecrase)
