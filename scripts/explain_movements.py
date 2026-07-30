@@ -21,6 +21,7 @@ from app.core.database import close_db, db_session
 from app.core.logging import configure_logging
 from app.services.explanations import (
     GROQ_MODEL,
+    NEWS_WINDOW_DAYS,
     SECTORS,
     SIGNIFICANT_MOVE_PCT,
     Evidence,
@@ -106,6 +107,27 @@ async def collect_evidence(session, trade_date, only_ticker, include_all):
         peers = [p for p in by_sector.get(u["sector"] or "", []) if p["ticker"] != u["ticker"]]
         sec_avg = (sum(p["change"] for p in peers) / len(peers)) if peers else None
 
+        # Publications recentes rattachees au titre
+        news_rows = (
+            await session.execute(
+                text("""
+                    SELECT n.published_at::date, n.title, n.sentiment_label
+                    FROM news n
+                    WHERE n.company_id = :cid
+                      AND n.published_at::date
+                          BETWEEN CAST(:d AS date) - CAST(:w AS integer)
+                              AND CAST(:d AS date)
+                    ORDER BY n.published_at DESC
+                    LIMIT 5
+                """),
+                {"cid": u["company_id"], "d": trade_date, "w": NEWS_WINDOW_DAYS},
+            )
+        ).all()
+        news = [
+            {"date": r[0].strftime("%d/%m/%Y"), "title": r[1], "tone": r[2]}
+            for r in news_rows
+        ]
+
         # Dividende proche
         div = (
             await session.execute(
@@ -139,6 +161,7 @@ async def collect_evidence(session, trade_date, only_ticker, include_all):
             sector_peers=len(peers),
             dividend_ex_date=div[0] if div else None,
             dividend_amount=float(div[1]) if div else None,
+            news=news,
         ))
     return evidences
 

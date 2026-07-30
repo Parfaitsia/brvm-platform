@@ -1,7 +1,11 @@
 @echo off
 REM ============================================================================
-REM Pipeline quotidien BRVM : scraping -> signaux
+REM Pipeline quotidien BRVM
 REM Lance par la tache planifiee Windows "BRVM Daily Scraping" a 19h
+REM
+REM Enchainement : cours -> signaux -> portefeuilles -> actualites ->
+REM                explications -> controle de sante
+REM Chaque etape ne s'execute que si le scraping des cours a reussi.
 REM ============================================================================
 
 set PROJECT_DIR=C:\Users\Parfait\Documents\brvm\brvm-platform-phase-0-1\brvm
@@ -29,38 +33,44 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM --- Conteneurs ---
 echo [%date% %time%] Demarrage conteneurs... >> "%LOGFILE%"
 docker compose up -d postgres redis >> "%LOGFILE%" 2>&1
 timeout /t 20 /nobreak >nul
 
-REM --- Environnement Python ---
 call ".venv\Scripts\activate.bat"
 
-REM --- ETAPE 1 : scraping des cours ---
+REM --- ETAPE 1 : cours du jour ---
 echo [%date% %time%] --- Scraping des cours --- >> "%LOGFILE%"
 python scripts\run_daily_scraping.py >> "%LOGFILE%" 2>&1
 
-REM --- ETAPE 2 : signaux (uniquement si le scraping a reussi) ---
 if errorlevel 1 (
-    echo [%date% %time%] Scraping en echec : generation des signaux ignoree >> "%LOGFILE%"
-) else (
-    echo [%date% %time%] --- Generation des signaux --- >> "%LOGFILE%"
-    python scripts\generate_signals.py >> "%LOGFILE%" 2>&1
+    echo [%date% %time%] Scraping en echec : etapes suivantes ignorees >> "%LOGFILE%"
+    goto :sante
 )
 
-echo [%date% %time%] --- Explication des mouvements --- >> "%LOGFILE%"
-python scripts\explain_movements.py >> "%LOGFILE%" 2>&1
+REM --- ETAPE 2 : predictions et signaux ---
+echo [%date% %time%] --- Generation des signaux --- >> "%LOGFILE%"
+python scripts\generate_signals.py >> "%LOGFILE%" 2>&1
 
-echo [%date% %time%] --- Portefeuille papier --- >> "%LOGFILE%"
-python scripts\run_paper_portfolio.py >> "%LOGFILE%" 2>&1
-
+REM --- ETAPE 3 : portefeuilles papier ---
 echo [%date% %time%] --- Portefeuilles papier --- >> "%LOGFILE%"
 python scripts\run_paper_portfolio.py --all >> "%LOGFILE%" 2>&1
 
+REM --- ETAPE 4 : actualites et communiques ---
+REM Le resume consomme le quota Groq (100 000 jetons/jour, ~2 250 par
+REM resume). La limite de 10 laisse une large marge.
 echo [%date% %time%] --- Actualites --- >> "%LOGFILE%"
 python scripts\collect_news.py >> "%LOGFILE%" 2>&1
 python scripts\enrich_news.py --limit 10 >> "%LOGFILE%" 2>&1
+
+REM --- ETAPE 5 : explication des mouvements ---
+echo [%date% %time%] --- Explication des mouvements --- >> "%LOGFILE%"
+python scripts\explain_movements.py >> "%LOGFILE%" 2>&1
+
+REM --- ETAPE 6 : controle de sante ---
+:sante
+echo [%date% %time%] --- Controle de sante --- >> "%LOGFILE%"
+python scripts\health_check.py >> "%LOGFILE%" 2>&1
 
 echo [%date% %time%] === Fin pipeline === >> "%LOGFILE%"
 call deactivate

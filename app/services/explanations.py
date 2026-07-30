@@ -12,6 +12,7 @@ Il ne recoit aucune liberte factuelle.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -22,6 +23,13 @@ SIGNIFICANT_MOVE_PCT = 0.03      # variation jugee notable
 VOLUME_SPIKE_RATIO = 3.0         # volume vs mediane 30j
 MARKET_MOVE_PCT = 0.01           # mouvement de marche juge notable
 DIVIDEND_WINDOW_DAYS = 5         # proximite d'un detachement
+NEWS_WINDOW_DAYS = 3             # une publication de moins de 3 jours peut
+                                 # expliquer un mouvement
+
+# Sika publie chaque soir un commentaire de seance intitule "BRVM : ...".
+# Ces textes DECRIVENT ce qui vient de se passer : les presenter comme une
+# cause possible reviendrait a prendre le compte rendu pour l'explication.
+MARKET_REPORT_RE = re.compile(r"^\s*BRVM\s*[:\-]", re.I)
 
 # Secteurs BRVM (referentiel manuel, companies.sector n'est pas alimente)
 SECTORS: dict[str, str] = {
@@ -82,6 +90,55 @@ class Evidence:
         return abs(self.change_pct) >= SIGNIFICANT_MOVE_PCT
 
 
+def is_market_report(title: str) -> bool:
+    """Un commentaire de seance decrit le mouvement, il ne l'explique pas."""
+    return bool(MARKET_REPORT_RE.match(title or ""))
+
+
+def causal_news(news: list[dict]) -> list[dict]:
+    """Publications susceptibles d'avoir INFLUENCE le cours.
+
+    On ecarte les commentaires de seance : citer "BOA CI prolonge son rallye"
+    pour expliquer la hausse de BOA CI serait un raisonnement circulaire.
+    """
+    return [n for n in news if not is_market_report(n.get("title", ""))]
+
+
+def _news_mention(ev: "Evidence") -> str:
+    """Phrase evoquant les publications recentes, sans affirmer de causalite.
+
+    Une publication proche d'un mouvement est un indice, pas une preuve :
+    la formulation reste au conditionnel. Les commentaires de seance sont
+    signales comme tels.
+    """
+    causal = causal_news(ev.news)
+    reports = [n for n in ev.news if is_market_report(n.get("title", ""))]
+
+    parts: list[str] = []
+    if causal:
+        first = causal[0]
+        others = len(causal) - 1
+        suffix = (
+            f" ({others} autre publication sur la meme periode)"
+            if others == 1
+            else f" ({others} autres publications sur la meme periode)"
+            if others > 1
+            else ""
+        )
+        parts.append(
+            f" Une publication du {first.get('date','')} est susceptible "
+            f"d'avoir joue : \u00ab {(first.get('title') or '').strip()} "
+            f"\u00bb{suffix}."
+        )
+    if reports:
+        parts.append(
+            f" Sika a par ailleurs commente cette seance "
+            f"(\u00ab {(reports[0].get('title') or '').strip()} \u00bb) : "
+            f"ce compte rendu decrit le mouvement, il ne l'explique pas."
+        )
+    return "".join(parts)
+
+
 @dataclass
 class Explanation:
     ticker: str
@@ -125,6 +182,9 @@ def analyse(ev: Evidence) -> Explanation:
                 f"pas un signal negatif. "
                 f"Reserve : nos dates ex-dividende sont approximees."
             )
+            if ev.news:
+                used.append("publication")
+                txt += _news_mention(ev)
             return Explanation(ev.ticker, ev.trade_date, ev.change_pct,
                                conf, "DIVIDEND_DETACHMENT", txt, used)
 
@@ -156,6 +216,9 @@ def analyse(ev: Evidence) -> Explanation:
                 f"{ev.sector_avg_change_pct*100:+.2f}% en moyenne "
                 f"({ev.sector_peers} autres titres)."
             )
+        if ev.news:
+            used.append("publication")
+            explan += _news_mention(ev)
         return Explanation(ev.ticker, ev.trade_date, ev.change_pct,
                            conf, cause, f"{head} {explan}", used)
 
@@ -174,6 +237,9 @@ def analyse(ev: Evidence) -> Explanation:
             f"varie de {ev.market_avg_change_pct*100:+.2f}%. Le mouvement "
             f"semble donc sectoriel plutot que propre a la societe."
         )
+        if ev.news:
+            used.append("publication")
+            txt += _news_mention(ev)
         return Explanation(ev.ticker, ev.trade_date, ev.change_pct,
                            "MEDIUM", "SECTOR_MOVE", txt, used)
 
@@ -185,19 +251,41 @@ def analyse(ev: Evidence) -> Explanation:
             f"{ev.volume_ratio:.1f} fois la mediane des 30 dernieres seances "
             f"({ev.median_volume_30d:,.0f}), alors que ni le marche "
             f"({ev.market_avg_change_pct*100:+.2f}%) ni le secteur "
-            f"n'expliquent le mouvement. Un flux acheteur ou vendeur "
-            f"important est intervenu sur le titre, mais nos donnees ne "
-            f"permettent pas d'en identifier la cause."
+            f"n'expliquent le mouvement."
         )
+        if causal_news(ev.news):
+            used.append("publication")
+            txt += _news_mention(ev)
+            conf, cause = "MEDIUM", "VOLUME_SPIKE_WITH_NEWS"
+        else:
+            txt += (
+                " Un flux acheteur ou vendeur important est intervenu sur le "
+                "titre, mais nos donnees ne permettent pas d'en identifier "
+                "la cause."
+            )
+            conf, cause = "LOW", "VOLUME_SPIKE_UNEXPLAINED"
         return Explanation(ev.ticker, ev.trade_date, ev.change_pct,
-                           "LOW", "VOLUME_SPIKE_UNEXPLAINED", txt, used)
+                           conf, cause, txt, used)
 
     # --- 5. Rien de probant ---
+    if causal_news(ev.news):
+        used.append("publication")
+        txt = (
+            f"{head} Ni le marche ({ev.market_avg_change_pct*100:+.2f}%) ni le "
+            f"volume ({ev.volume:,} titres, dans la normale) n'expliquent ce "
+            f"mouvement."
+            + _news_mention(ev)
+            + " Le rapprochement reste indicatif : la proximite dans le temps "
+            "ne prouve pas le lien de cause a effet."
+        )
+        return Explanation(ev.ticker, ev.trade_date, ev.change_pct,
+                           "LOW", "NEWS_NEARBY", txt, used)
+
     txt = (
         f"{head} Aucune cause identifiable dans nos donnees : le marche varie "
         f"de {ev.market_avg_change_pct*100:+.2f}%, le volume "
-        f"({ev.volume:,} titres) reste dans la normale, et aucun evenement "
-        f"connu n'est rattache au titre a cette date. "
+        f"({ev.volume:,} titres) reste dans la normale, et aucune publication "
+        f"n'est rattachee au titre a cette date. "
         f"Sur un marche peu liquide comme la BRVM, un mouvement isole peut "
         f"resulter d'une simple transaction de taille moyenne."
     )

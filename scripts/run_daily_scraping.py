@@ -35,6 +35,19 @@ class MarketClosed(RuntimeError):
     """Jour non ouvre : la BRVM ne cote pas."""
 
 
+class SessionNotPublished(RuntimeError):
+    """Seance pas encore cotee : le site affiche l'etat d'avant ouverture."""
+
+
+# Horaires BRVM (source : brvm.org) : pre-ouverture 09h00, seance continue
+# 09h30-15h00, cours de cloture publie a 15h00 avec un differe de 15 min.
+# Avant cloture, le site affiche les cours de reference de la veille avec
+# des volumes nuls. Enregistrer cet etat creerait une seance fantome qui
+# duplique la cloture precedente et fausse tous les indicateurs. On exige
+# donc qu'une part minimale des titres ait reellement echange.
+MIN_TRADED_RATIO = 0.20
+
+
 async def run(force: bool = False) -> int:
     """Retourne le nombre de prix persistes."""
     started = datetime.now(UTC)
@@ -96,6 +109,20 @@ async def run(force: bool = False) -> int:
     if not final_prices:
         raise NoDataAvailable("Les scrapers ont repondu mais sans aucun prix.")
 
+    # --- 3bis. Garde-fou seance publiee ---
+    traded = sum(1 for p in final_prices if (p.volume or 0) > 0)
+    ratio = traded / len(final_prices)
+    if ratio < MIN_TRADED_RATIO and not force:
+        logger.warning(
+            "session_not_published",
+            traded=traded, total=len(final_prices), ratio=round(ratio, 3),
+        )
+        raise SessionNotPublished(
+            f"seulement {traded} titre(s) sur {len(final_prices)} ont echange "
+            f"({ratio:.0%}) : la seance n'est probablement pas encore publiee. "
+            f"La BRVM cloture a 15h00, publication vers 15h15."
+        )
+
     # --- 4. Persistance ---
     async with db_session() as session:
         repo = PriceRepository(session)
@@ -132,6 +159,11 @@ async def main(force: bool) -> None:
         # Pas une erreur : rien a faire aujourd'hui
         print(f"IGNORE : {exc}")
         code = 0
+    except SessionNotPublished as exc:
+        # Pas une erreur non plus : il faut simplement attendre la cloture.
+        # Le code 1 empeche les etapes suivantes de travailler sur du vide.
+        print(f"ATTENDRE : {exc}")
+        code = 1
     except NoDataAvailable as exc:
         logger.error("daily_scraping_no_data", reason=str(exc))
         print(f"ECHEC (pas de donnees) : {exc}")
@@ -150,7 +182,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Scraper meme le week-end (rattrapage manuel)",
+        help="Scraper meme le week-end ou avant cloture (rattrapage manuel)",
     )
     args = parser.parse_args()
     asyncio.run(main(args.force))
