@@ -40,6 +40,7 @@ class QuoteOut(BaseModel):
 
     ticker: str
     name: str | None = None
+    sector: str | None = None
     trade_date: date
     close: Decimal
     previous_close: Decimal | None = None

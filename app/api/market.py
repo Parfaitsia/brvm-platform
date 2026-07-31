@@ -53,20 +53,21 @@ async def latest_quotes():
                         WHERE p.trade_date <= (SELECT d FROM last)
                     )
                     SELECT c.ticker, c.name, r.trade_date, r.close_price,
-                           r.prev, r.volume
+                           r.prev, r.volume, c.sector
                     FROM ranked r
                     JOIN companies c ON c.id = r.company_id
                     WHERE r.trade_date = (SELECT d FROM last)
+                      AND c.is_active IS TRUE
                     ORDER BY c.ticker
                 """)
             )
         ).all()
 
     out = []
-    for ticker, name, d, close, prev, vol in rows:
+    for ticker, name, d, close, prev, vol, sector in rows:
         change = (float(close) / float(prev) - 1) * 100 if prev else None
         out.append(QuoteOut(
-            ticker=ticker, name=name, trade_date=d, close=close,
+            ticker=ticker, name=name, sector=sector, trade_date=d, close=close,
             previous_close=prev,
             change_pct=round(change, 2) if change is not None else None,
             volume=int(vol or 0),
