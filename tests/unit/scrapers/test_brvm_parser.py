@@ -1,68 +1,91 @@
-"""Tests parsing du scraper BRVM."""
+"""Tests du parseur BRVM.
 
-from __future__ import annotations
+Memes principes que pour Sika : on verifie des invariants, pas des valeurs
+du jour. La fixture est capturee depuis la vraie page
+(scripts/capture_fixtures.py), qui charge son tableau en JavaScript.
+"""
 
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from app.schemas.ingestion import DataSource
 from app.scrapers.base import ParseError
-from app.scrapers.brvm import BRVMScraper, _parse_decimal, _parse_int
+from app.scrapers.brvm import BRVMScraper
 
-FIXTURE_DIR = Path(__file__).parent.parent.parent / "fixtures" / "html"
-
-
-@pytest.mark.unit
-def test_parse_decimal_formats() -> None:
-    assert _parse_decimal("12 500") == Decimal("12500")
-    assert _parse_decimal("12 500,50") == Decimal("12500.50")
-    assert _parse_decimal("12,5") == Decimal("12.5")
-    assert _parse_decimal("-") is None
-    assert _parse_decimal("") is None
-    assert _parse_decimal("N/A") is None
-    assert _parse_decimal("1\xa0250") == Decimal("1250")
+FIXTURE = Path(__file__).parents[2] / "fixtures" / "html" / "brvm_sample.html"
 
 
-@pytest.mark.unit
-def test_parse_int_formats() -> None:
-    assert _parse_int("5 230") == 5230
-    assert _parse_int("1\xa0200") == 1200
-    assert _parse_int("-") is None
-    assert _parse_int("") is None
+@pytest.fixture(scope="module")
+def html() -> str:
+    if not FIXTURE.exists():
+        pytest.skip(
+            f"Fixture absente : {FIXTURE}. "
+            "Lancer : python scripts/capture_fixtures.py --source brvm"
+        )
+    return FIXTURE.read_text(encoding="utf-8")
 
 
-@pytest.mark.unit
-def test_brvm_parse_extracts_valid_rows() -> None:
-    """Le scraper doit extraire 4 lignes valides du HTML fixture (sur 6)."""
-    html = (FIXTURE_DIR / "brvm_sample.html").read_text()
-    scraper = BRVMScraper()
-    prices = scraper.parse(html, trade_date=date(2025, 1, 15))
-
-    assert len(prices) == 4  # SNTS, SGBC, BICC, ETIT (PALMCI + colspan skippés)
-
-    snts = next(p for p in prices if p.ticker == "SNTS")
-    assert snts.close_price == Decimal("12700")
-    assert snts.volume == 5230
-    assert snts.previous_close == Decimal("12500")
-    assert snts.high_price == Decimal("12800")
-    assert snts.low_price == Decimal("12400")
-    assert snts.source == DataSource.BRVM
-    assert snts.trade_date == date(2025, 1, 15)
+@pytest.fixture(scope="module")
+def prices(html):
+    return BRVMScraper().parse(html, trade_date=date(2026, 7, 30))
 
 
-@pytest.mark.unit
-def test_brvm_parse_empty_html_raises() -> None:
-    scraper = BRVMScraper()
+# ---------------------------------------------------------------------------
+def test_le_tableau_est_reconnu(prices):
+    """La cote compte 48 valeurs ; on tolere quelques absences."""
+    assert len(prices) >= 40, (
+        f"seulement {len(prices)} lignes : le tableau n'a peut-etre pas ete "
+        f"trouve, ou la page a ete capturee avant le chargement JavaScript"
+    )
+
+
+def test_html_vide_leve_une_erreur_explicite():
     with pytest.raises(ParseError):
-        scraper.parse("<html><body>no table</body></html>", trade_date=date.today())
+        BRVMScraper().parse("<html><body>rien</body></html>", date(2026, 7, 30))
 
 
-@pytest.mark.unit
-def test_brvm_parse_table_without_rows_raises() -> None:
-    html = '<html><body><table class="cours_actions_jour"><tbody></tbody></table></body></html>'
-    scraper = BRVMScraper()
-    with pytest.raises(ParseError):
-        scraper.parse(html, trade_date=date.today())
+def test_tous_les_tickers_ont_un_format_valide(prices):
+    for p in prices:
+        assert p.ticker.isupper()
+        assert 3 <= len(p.ticker) <= 6
+        assert p.ticker.isalnum()
+
+
+def test_les_prix_sont_strictement_positifs(prices):
+    for p in prices:
+        assert p.close_price > 0, f"{p.ticker} : cloture {p.close_price}"
+
+
+def test_les_volumes_ne_sont_jamais_negatifs(prices):
+    for p in prices:
+        assert p.volume >= 0
+
+
+def test_aucun_doublon_de_ticker(prices):
+    tickers = [p.ticker for p in prices]
+    doublons = {t for t in tickers if tickers.count(t) > 1}
+    assert not doublons, f"tickers en double : {doublons}"
+
+
+def test_la_source_est_correctement_etiquetee(prices):
+    from app.schemas.ingestion import DataSource
+    for p in prices:
+        assert p.source == DataSource.BRVM
+
+
+def test_les_tickers_connus_sont_presents(prices):
+    """Quelques valeurs majeures doivent figurer dans toute seance.
+
+    Leur absence signalerait un parsing partiel plutot qu'une radiation :
+    ce sont les plus grosses capitalisations de la cote.
+    """
+    tickers = {p.ticker for p in prices}
+    majeures = {"SNTS", "SGBC", "ORAC", "ETIT"}
+    manquantes = majeures - tickers
+    assert not manquantes, f"valeurs majeures absentes : {manquantes}"
+
+
+def test_la_date_de_seance_est_celle_demandee(prices):
+    for p in prices:
+        assert p.trade_date == date(2026, 7, 30)

@@ -1,0 +1,12 @@
+{
+  "sika": {
+    "url": "https://www.sikafinance.com/marches/aaz",
+    "captured_at": "2026-08-02T23:24:45.110835+00:00",
+    "size": 52008
+  },
+  "brvm": {
+    "url": "https://www.brvm.org/fr/cours-actions/0",
+    "captured_at": "2026-08-02T23:24:57.704128+00:00",
+    "size": 64986
+  }
+}
