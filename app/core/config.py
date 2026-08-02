@@ -50,8 +50,23 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # ---- LLM (Explanations Engine) ---------------------------------------
-    LLM_PROVIDER: Literal["groq", "huggingface"] = "groq"
+  # ---- LLM (resumes d'actualites et explications) -----------------------
+    # auto   : essaie Ollama en local, bascule sur Groq s'il est absent
+    # ollama : local uniquement (aucun quota, aucune donnee ne sort)
+    # groq   : distant uniquement
+    LLM_PROVIDER: Literal["auto", "ollama", "groq", "huggingface"] = "auto"
+
+    # Modele local via Ollama (https://ollama.com)
+    OLLAMA_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen2.5:14b"
+    # Duree pendant laquelle Ollama garde le modele en memoire. Sans cela il
+    # le decharge apres 5 minutes et le resume suivant paie le rechargement
+    # (166 s au lieu de 45 s mesurees sur qwen2.5:14b).
+    OLLAMA_KEEP_ALIVE: str = "30m"
+    # Delai maximal d'un appel local : un modele qui deborde sur le CPU peut
+    # mettre plusieurs minutes.
+    OLLAMA_TIMEOUT_SECONDS: int = 300
+
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     HUGGINGFACE_TOKEN: str = ""

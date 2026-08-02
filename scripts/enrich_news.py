@@ -29,6 +29,7 @@ from app.services.news_content import (
 )
 from app.services.news_summary import (
     DailyQuotaExhausted,
+    active_provider,
     get_api_key,
     summarize,
 )
@@ -38,12 +39,16 @@ logger = get_logger("enrich_news")
 
 RATE_LIMIT = 2.0
 
-# Groq limite les JETONS par minute, pas le nombre d'appels. Une requete
-# de resume consomme environ 2 000 a 2 700 jetons (consigne + document +
-# reponse) ; le palier gratuit du modele 70b tourne autour de 6 000 jetons
-# par minute, soit deux appels seulement. On espace donc largement.
-# Avec llama-3.1-8b-instant, la limite est bien plus haute : 8 s suffisent.
-LLM_PAUSE = float(os.getenv("LLM_PAUSE_SECONDS", "28"))
+# Cadence entre deux appels au modele.
+#
+# Groq limite les JETONS par minute : un resume en consomme ~2 250 pour un
+# palier gratuit d'environ 6 000, soit deux appels seulement. Il faut donc
+# espacer largement.
+#
+# En local, aucune limite : l'appel lui-meme prend deja 60 a 90 secondes et
+# rien ne sert d'attendre en plus.
+LLM_PAUSE_REMOTE = float(os.getenv("LLM_PAUSE_SECONDS", "28"))
+LLM_PAUSE_LOCAL = 1.0
 # Marqueur stocke dans content quand la recuperation a echoue, pour ne pas
 # retenter indefiniment les memes articles inaccessibles.
 FAILED_PREFIX = "[INDISPONIBLE]"
@@ -163,10 +168,19 @@ async def main(args) -> None:
         await close_db()
         return
 
+    provider = active_provider()
+    local = provider == "ollama"
+    pause = LLM_PAUSE_LOCAL if local else LLM_PAUSE_REMOTE
+
     print(f"\n  {len(rows)} publication(s) a traiter")
-    print(f"  Cadence : un resume toutes les {LLM_PAUSE:.0f} s "
-          f"(limite de jetons par minute de Groq)")
-    print(f"  Duree estimee : {len(rows) * LLM_PAUSE / 60:.0f} min\n")
+    if local:
+        print(f"  Modele local ({provider}) : aucune limite de quota.")
+        print(f"  Compter environ 1 a 2 min par resume selon la machine.")
+    else:
+        print(f"  Modele distant ({provider}) : un resume toutes les "
+              f"{pause:.0f} s (limite de jetons par minute).")
+        print(f"  Duree estimee : {len(rows) * pause / 60:.0f} min")
+    print()
     ok = failed = 0
     summarized_ref[0] = 0
 
@@ -186,7 +200,7 @@ async def main(args) -> None:
                     print("  reprendra exactement la ou on s'est arrete.")
                     break
                 summarized_ref[0] += 1 if _last_had_summary[0] else 0
-                await asyncio.sleep(LLM_PAUSE)
+                await asyncio.sleep(pause)
                 continue
 
             try:

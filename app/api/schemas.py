@@ -121,6 +121,10 @@ class MarketSummaryOut(BaseModel):
 
 class HealthOut(BaseModel):
     status: str
+    # Seuil de conviction de la strategie, expose pour que l'interface
+    # n'ait pas a le coder en dur et derive du serveur.
+    strategy_threshold: float | None = None
+    strategy_horizon_days: int | None = None
     last_trade_date: date | None = None
     days_since_last_price: int | None = None
     total_prices: int

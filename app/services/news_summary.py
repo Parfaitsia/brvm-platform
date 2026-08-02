@@ -1,39 +1,49 @@
-"""Resume pedagogique d'une publication boursiere via Groq.
+"""Resume pedagogique d'une publication boursiere.
 
-DISCIPLINE ANTI-HALLUCINATION, en trois couches :
+FOURNISSEURS
+------------
+Regle par LLM_PROVIDER dans la configuration :
+    auto    (defaut) Ollama en local, bascule sur Groq s'il est absent
+    ollama  local uniquement — aucun quota, aucune donnee ne sort
+    groq    distant uniquement
+
+Le local supprime toute limite de quota. En contrepartie la redaction est
+moins fine qu'avec un modele de 70 milliards de parametres, et un resume
+prend des dizaines de secondes au lieu de trois.
+
+DISCIPLINE ANTI-HALLUCINATION, en trois couches independantes du modele :
 
 1. Les societes concernees sont detectees par NOUS, par correspondance sur
    les noms connus. Le modele ne decide jamais qu'un article "concerne"
    telle entreprise : on le lui dit.
 2. Le modele ne recoit que le texte de l'article. Il lui est interdit
    d'ajouter un fait, un chiffre ou une consequence qui n'y figure pas.
-3. La sortie est verifiee : les societes citees dans la reponse doivent
-   figurer dans la liste fournie, sinon on les retire.
+3. La sortie est verifiee : une societe citee mais absente de la liste
+   fournie est signalee, et une contradiction est corrigee.
 
-Si Groq est indisponible ou la cle absente, on renvoie None : le systeme
-retombe alors sur l'interpretation par regles, qui reste valable.
+Ces garde-fous etant dans le code, un modele local moins puissant produit
+des resumes moins elegants, pas des resumes faux.
+
+Si aucun fournisseur n'est disponible, summarize() renvoie None et le
+systeme retombe sur l'interpretation par regles, qui reste valable.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from functools import lru_cache
-from pathlib import Path
 
 import httpx
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.services.sika_news import DISPLAY_NAME_TO_TICKER
 
 logger = get_logger(__name__)
 
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-# Modele configurable : llama-3.1-8b-instant consomme bien moins de jetons
-# et convient a un resume, au prix d'une redaction un peu moins fine.
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+
 
 
 class DailyQuotaExhausted(RuntimeError):
@@ -41,37 +51,64 @@ class DailyQuotaExhausted(RuntimeError):
 
 
 @lru_cache(maxsize=1)
+def ollama_available() -> bool:
+    """Verifie qu'Ollama repond et que le modele demande est installe."""
+    try:
+        r = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=3)
+        r.raise_for_status()
+        installed = {m["name"].split(":")[0] for m in r.json().get("models", [])}
+        wanted = OLLAMA_MODEL.split(":")[0]
+        if wanted not in installed:
+            logger.warning("ollama_model_absent", wanted=OLLAMA_MODEL,
+                           installed=sorted(installed))
+            return False
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def active_provider() -> str:
+    """Fournisseur reellement utilisable, compte tenu de la configuration."""
+    if PROVIDER == "ollama":
+        return "ollama" if ollama_available() else "none"
+    if PROVIDER == "groq":
+        return "groq" if get_api_key() else "none"
+    # auto : le local d'abord, le distant en secours
+    if ollama_available():
+        return "ollama"
+    return "groq" if get_api_key() else "none"
+
+
 def get_api_key() -> str | None:
-    """Cle Groq, cherchee dans l'environnement puis dans le fichier .env.
+    """Cle Groq, lue depuis la configuration du projet."""
+    return get_settings().GROQ_API_KEY or None
 
-    L'application lit .env via pydantic-settings, mais os.getenv ne voit
-    que les vraies variables d'environnement : un script lance directement
-    ne trouverait donc rien. On lit le fichier en dernier recours.
-    """
-    key = os.getenv("GROQ_API_KEY")
-    if key:
-        return key.strip()
 
-    env_file = Path(".env")
-    if not env_file.exists():
-        return None
+# ============================================================================
+# Fournisseurs de modele de langage
+#
+# LLM_PROVIDER dans .env :
+#   auto    (defaut) essaie Ollama en local, bascule sur Groq s'il est absent
+#   ollama  local uniquement
+#   groq    distant uniquement
+#
+# Le local supprime toute limite de quota et garde les documents sur la
+# machine. En contrepartie la redaction est un peu moins fine qu'avec un
+# modele de 70 milliards de parametres, et un resume prend des dizaines de
+# secondes au lieu de trois.
+#
+# Les garde-fous ne dependent pas du modele : detection des societes,
+# controle de contradiction et validation du JSON restent dans le code.
+# Un modele local plus faible produit donc des resumes moins elegants, pas
+# des resumes faux.
+# ============================================================================
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-    for line in env_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line.startswith("GROQ_API_KEY"):
-            continue
-        _, _, value = line.partition("=")
-        value = value.strip()
-
-        # Retirer un commentaire de fin de ligne : "cle   # explication".
-        # On coupe sur un # precede d'un espace, pour ne pas tronquer une
-        # valeur qui contiendrait ce caractere.
-        value = re.split(r"\s+#", value, maxsplit=1)[0]
-        value = value.strip().strip('"').strip("'").strip()
-
-        if value:
-            return value
-    return None
+_S = get_settings()
+GROQ_MODEL = _S.GROQ_MODEL
+OLLAMA_URL = _S.OLLAMA_URL.rstrip("/")
+OLLAMA_MODEL = _S.OLLAMA_MODEL
+PROVIDER = _S.LLM_PROVIDER.strip().lower()
 
 # Formes alternatives frequentes dans la presse
 ALIASES: dict[str, str] = {
@@ -107,44 +144,63 @@ def detect_companies(text: str) -> list[str]:
 
 
 SYSTEM_PROMPT = """Tu expliques l'actualite financiere a une personne qui \
-debute completement en bourse. Elle est a l'aise avec les chiffres et la \
-technique, mais ne connait pas le vocabulaire financier.
+debute completement en bourse. Elle est a l'aise avec les chiffres, mais ne \
+connait pas le vocabulaire financier.
 
 REGLES ABSOLUES :
-- Tu ne disposes QUE du texte fourni. Tu n'as aucune autre source.
-- Il est INTERDIT d'ajouter un fait, un chiffre, une date ou une consequence \
-qui ne figure pas dans le texte.
-- Si le texte ne permet pas de conclure sur l'effet en bourse, ecris-le \
-franchement plutot que de supposer.
-- Ne cite QUE les societes de la liste fournie. N'en ajoute aucune autre.
+- Tu ne disposes QUE du texte fourni. Aucune autre source.
+- INTERDIT d'ajouter un fait, un chiffre, une date ou une consequence absent \
+du texte.
+- Ne cite QUE les societes de la liste fournie.
 - Aucune recommandation d'achat ou de vente.
-- Ecris en francais correct, AVEC LES ACCENTS. Phrases courtes.
+- Francais correct AVEC LES ACCENTS. Phrases courtes.
 
-QUALITE DE REDACTION (tout aussi important) :
-- NE RECOPIE JAMAIS LE TITRE. Le lecteur vient de le lire. Apporte ce que \
-le titre ne dit pas : les montants, les acteurs, les echeances.
-- Chaque champ doit se terminer par un point.
-- Le champ "pourquoi" doit ENSEIGNER quelque chose. Une phrase circulaire \
-comme "le mecanisme est le remboursement de la dette pour reduire la dette" \
-est INACCEPTABLE. Explique le lien de cause a effet concret.
+CHAMP "resume" :
+- COMMENCE DIRECTEMENT PAR UN CHIFFRE ou un fait precis. N'ecris jamais \
+"X publie ses resultats" ni "X annonce" : le lecteur vient de lire le titre.
+- Donne TOUS les chiffres importants du texte.
+  MAUVAIS : "La banque publie ses resultats du 1er semestre 2026."
+  BON     : "Le produit net bancaire atteint 98,4 milliards FCFA, en hausse \
+de 7,2 %. Le resultat net passe de 28,9 a 31,7 milliards."
 
-Exemples pour le champ "pourquoi" :
-  MAUVAIS : "Le mecanisme est le paiement du dividende aux actionnaires."
-  BON     : "Quand une entreprise verse un dividende, cet argent quitte ses \
-comptes : le cours baisse d'autant le jour du detachement, sans que \
-l'entreprise soit en difficulte."
-  MAUVAIS : "La dette publique augmente a cause des emprunts."
-  BON     : "Plus un Etat emprunte, plus il absorbe l'epargne disponible dans \
-la region, ce qui peut renforcer la concurrence pour les capitaux avec les \
-entreprises privees."
+CHAMP "pourquoi" — LE PLUS IMPORTANT :
+Explique le MECANISME concret, avec les chiffres du texte. Une phrase qui \
+reste vraie pour n'importe quelle entreprise est INACCEPTABLE.
 
-Reponds UNIQUEMENT par un objet JSON, sans texte autour :
+  INTERDIT : "De bons resultats attirent les investisseurs et font monter le \
+cours." (vrai partout, n'apprend rien)
+  INTERDIT : "Une hausse du chiffre d'affaires indique une bonne sante."
+  ATTENDU  : "Le coefficient d'exploitation rapporte les frais aux revenus. \
+A 44,1 %, la banque garde 56 centimes sur chaque franc encaisse."
+  ATTENDU  : "Un dividende sort de la tresorerie de l'entreprise : le cours \
+baisse d'autant le jour du detachement, sans que la societe aille mal."
+  ATTENDU  : "Emettre des actions nouvelles decoupe le capital en plus de \
+parts : chaque action existante represente une fraction plus petite."
+
+Avant d'ecrire ce champ, demande-toi : "un debutant apprend-il quelque chose \
+qu'il ignorait ?" Si non, reecris.
+
+Reponds UNIQUEMENT par un objet JSON :
 {
-  "resume": "2 a 3 phrases. Les faits et chiffres cles du texte, SANS repeter le titre.",
-  "effet": "1 a 2 phrases sur l'effet possible pour les societes cotees a la BRVM. Si aucune n'est concernee, ecris exactement : Aucune societe cotee a la BRVM n'est directement concernee.",
-  "pourquoi": "1 phrase qui explique le mecanisme economique a un debutant, de facon concrete et non circulaire.",
-  "sentiment": nombre entre -1 et 1 (negatif = defavorable aux societes cotees, 0 = neutre)
-}"""
+  "resume": "2 a 3 phrases. Chiffres cles du texte. NE COMMENCE PAS comme le titre.",
+  "effet": "1 a 2 phrases sur ce que cela signifie pour un actionnaire.",
+  "pourquoi": "1 a 2 phrases : le mecanisme concret, avec les chiffres.",
+  "sentiment": voir ci-dessous
+}
+
+CHAMP "sentiment" — attention au contresens le plus frequent :
+Le sentiment mesure UNIQUEMENT l'effet attendu sur les SOCIETES COTEES A LA
+BRVM. Il ne mesure pas si la nouvelle est agreable en soi.
+
+  0    : aucune societe cotee concernee. C'est le cas de la PLUPART des
+         actualites macroeconomiques, meme tres favorables au pays.
+         Un accord minier entre deux Etats, un financement d'infrastructures,
+         une hausse des recettes fiscales : sentiment 0.
+  > 0  : une societe cotee identifiee en tire un avantage concret.
+  < 0  : une societe cotee identifiee en subit un prejudice concret.
+
+Si la liste des societes concernees est vide, le sentiment est 0. Sans
+exception."""
 
 
 NO_COMPANY_SENTENCE = "Aucune societe cotee a la BRVM n'est directement concernee."
@@ -172,7 +228,10 @@ def _build_user_prompt(title: str, content: str, companies: list[str]) -> str:
             "AUCUNE SOCIETE COTEE A LA BRVM N'EST CITEE DANS CE TEXTE.\n"
             f'Le champ "effet" doit commencer exactement par : {NO_COMPANY_SENTENCE}\n'
             "Tu peux ensuite ajouter une phrase de contexte general si le texte "
-            "le permet, sans inventer de lien avec une societe."
+            "le permet, sans inventer de lien avec une societe.\n"
+            "Le champ \"sentiment\" DOIT valoir 0 : sans societe cotee "
+            "concernee, il n'y a pas d'effet a mesurer, meme si la nouvelle "
+            "est excellente pour le pays."
         )
 
     return (
@@ -203,6 +262,13 @@ def _parse_response(raw: str, allowed: list[str]) -> dict | None:
     except (TypeError, ValueError):
         sentiment = 0.0
     sentiment = max(-1.0, min(1.0, sentiment))
+
+    # Le sentiment mesure l'effet sur les societes COTEES. Sans societe
+    # concernee, il n'y a rien a mesurer : les modeles ont tendance a noter
+    # positivement toute bonne nouvelle economique, ce qui est un contresens.
+    if not allowed and sentiment != 0.0:
+        logger.info("sentiment_neutralise", propose=sentiment)
+        sentiment = 0.0
 
     effet = str(data.get("effet", "")).strip()
 
@@ -249,13 +315,66 @@ MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = (20, 45)
 
 
+def _call_ollama(title: str, content: str, companies: list[str]) -> str | None:
+    """Interroge le modele local. Retourne le texte brut ou None."""
+    try:
+        r = httpx.post(
+            f"{OLLAMA_URL}/api/chat",
+            json={
+                "model": OLLAMA_MODEL,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user",
+                     "content": _build_user_prompt(title, content, companies)},
+                ],
+                "stream": False,
+                # Contraint le modele a produire un objet JSON valide
+                "format": "json",
+                # Garde le modele en memoire : sans cela Ollama le decharge
+                # apres 5 min et le resume suivant paie le rechargement.
+                "keep_alive": _S.OLLAMA_KEEP_ALIVE,
+                "options": {
+                    "temperature": 0.2,
+                    "num_predict": 500,
+                    # Fenetre de contexte : consigne + document + reponse
+                    "num_ctx": 4096,
+                },
+            },
+            # Un modele local peut mettre plusieurs minutes selon la machine
+            timeout=_S.OLLAMA_TIMEOUT_SECONDS,
+        )
+        r.raise_for_status()
+        return r.json().get("message", {}).get("content", "")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("ollama_failed", error=str(exc)[:200])
+        return None
+
+
 def summarize(title: str, content: str) -> dict | None:
-    """Resume pedagogique. None si Groq indisponible ou reponse invalide."""
-    api_key = get_api_key()
-    if not api_key:
+    """Resume pedagogique. None si aucun fournisseur n'est disponible."""
+    provider = active_provider()
+    if provider == "none":
         return None
 
     companies = detect_companies(f"{title} {content}")
+
+    # --- Modele local ---
+    if provider == "ollama":
+        raw = _call_ollama(title, content, companies)
+        if raw:
+            parsed = _parse_response(raw, companies)
+            if parsed:
+                parsed["provider"] = f"ollama/{OLLAMA_MODEL}"
+                return parsed
+            logger.warning("ollama_reponse_invalide", model=OLLAMA_MODEL)
+        # En mode auto, on tente Groq quand le local echoue
+        if PROVIDER != "auto" or not get_api_key():
+            return None
+        logger.info("bascule_vers_groq")
+
+    api_key = get_api_key()
+    if not api_key:
+        return None
     payload = {
         "model": GROQ_MODEL,
         "messages": [
@@ -296,7 +415,10 @@ def summarize(title: str, content: str) -> dict | None:
                 return None
             r.raise_for_status()
             raw = r.json()["choices"][0]["message"]["content"]
-            return _parse_response(raw, companies)
+            parsed = _parse_response(raw, companies)
+            if parsed:
+                parsed["provider"] = f"groq/{GROQ_MODEL}"
+            return parsed
         except DailyQuotaExhausted:
             # Doit remonter jusqu'a l'appelant pour arreter le traitement.
             # Sans cette clause, le "except Exception" ci-dessous l'avalait

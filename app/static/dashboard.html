@@ -212,6 +212,22 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
 .chart-box{height:260px;margin-top:.5rem}
 .rationale{border-left:2px solid var(--gold);padding-left:.9rem;margin-top:1.25rem;
   font-size:.88rem;color:#C9C5BC}
+.model-read{margin-top:1.5rem}
+.model-read h3{font-family:var(--display);font-weight:600;font-size:.85rem;
+  margin-bottom:.7rem;padding-bottom:.35rem;border-bottom:1px solid var(--line)}
+.horizon{display:grid;grid-template-columns:5.5rem 1fr 3.5rem;gap:.7rem;
+  align-items:center;margin-bottom:.5rem;font-family:var(--mono);font-size:.78rem}
+.horizon-lb{color:var(--muted)}
+.horizon-bar{position:relative;height:14px;background:var(--ink-3)}
+.horizon-bar i{display:block;height:100%;background:var(--muted)}
+.horizon-bar i.hit{background:var(--gold)}
+.horizon-bar .mark{position:absolute;top:-3px;bottom:-3px;width:1px;
+  background:var(--gold);opacity:.65}
+.horizon-val{text-align:right;font-weight:600}
+.horizon.ref .horizon-lb{color:var(--paper)}
+.horizon.ref .horizon-val{color:var(--gold)}
+.model-note{font-size:.8rem;color:var(--muted);margin-top:.6rem;line-height:1.5}
+.model-note b{color:var(--paper);font-weight:500}
 .sheet-news{margin-top:1.5rem}
 .sheet-news h3{font-family:var(--display);font-weight:600;font-size:.85rem;
   margin-bottom:.6rem;padding-bottom:.35rem;border-bottom:1px solid var(--line)}
@@ -331,6 +347,7 @@ const API = '/api/v1';
 const state = {
   quotes: [], signals: [], chart: null, newsByTicker: {},
   news: [], newsFilter: 'tous', companies: {},
+  threshold: 0.70, horizonDays: 90,
 };
 
 const fmt = n => Number(n).toLocaleString('fr-FR', {maximumFractionDigits:0});
@@ -395,6 +412,9 @@ async function boot(){
     `<span class="down"><b>${summary.decliners}</b> baisses</span>` +
     `<span><b>${summary.unchanged}</b> inchangées</span>` +
     `<span>${fmt(summary.total_value_xof/1e6)} M FCFA échangés</span>` + stale;
+
+  if(status.strategy_threshold) state.threshold = status.strategy_threshold;
+  if(status.strategy_horizon_days) state.horizonDays = status.strategy_horizon_days;
 
   document.getElementById('tabPf').textContent = folios.length || '';
   document.getElementById('tabNews').textContent = state.news.length || '';
@@ -648,6 +668,69 @@ document.querySelectorAll('.filter').forEach(btn => {
 });
 
 /* ---------- panneau detail ---------- */
+function horizonLabel(days){
+  if(days >= 90) return '90 jours';
+  if(days >= 30) return '30 jours';
+  return days + ' jours';
+}
+
+function renderModelRead(predictions, hasSignal){
+  if(!predictions || !predictions.length){
+    return `<div class="model-read"><h3>Lecture du modèle</h3>
+      <p class="model-note">Ce titre n'est pas suivi par le modèle. Les valeurs
+      dont la liquidité est insuffisante ou l'historique trop court sont
+      écartées de l'analyse : leurs cours bougent trop peu, ou par sauts trop
+      irréguliers, pour qu'une prédiction ait un sens.</p></div>`;
+  }
+
+  const th = state.threshold;
+  const rows = predictions
+    .slice()
+    .sort((a,b) => a.horizon_days - b.horizon_days)
+    .map(p => {
+      const isRef = p.horizon_days === state.horizonDays;
+      const v = p.probability_up;
+      const hit = v >= th;
+      return `<div class="horizon${isRef?' ref':''}">
+        <span class="horizon-lb">${horizonLabel(p.horizon_days)}${isRef?' •':''}</span>
+        <span class="horizon-bar">
+          <i class="${hit?'hit':''}" style="width:${Math.min(v*100,100)}%"></i>
+          <span class="mark" style="left:${th*100}%"></span>
+        </span>
+        <span class="horizon-val">${Math.round(v*100)} %</span>
+      </div>`;
+    }).join('');
+
+  const ref = predictions.find(p => p.horizon_days === state.horizonDays);
+  let note;
+  if(hasSignal){
+    note = `<b>Signal d'achat émis.</b> La conviction à ${horizonLabel(state.horizonDays)}
+      dépasse le seuil de ${Math.round(th*100)} %, matérialisé par le trait vertical.`;
+  } else if(ref){
+    const gap = (th - ref.probability_up) * 100;
+    if(gap <= 10){
+      note = `<b>Sous le seuil, mais de peu</b> : il manque ${gap.toFixed(0)} points
+        pour déclencher un achat. Titre à surveiller dans les prochaines séances.`;
+    } else {
+      note = `Conviction de ${Math.round(ref.probability_up*100)} % à
+        ${horizonLabel(state.horizonDays)}, contre ${Math.round(th*100)} % requis.
+        <b>Aucun signal d'achat.</b>`;
+    }
+    note += ` Seul l'horizon ${horizonLabel(state.horizonDays)} déclenche des ordres ;
+      les autres sont informatifs.`;
+  } else {
+    note = `Prédiction indisponible pour l'horizon de référence.`;
+  }
+  note += ` Rappel : le modèle détecte mal les baisses (précision de l'ordre de 19 %),
+    aucun signal de vente n'est donc émis — c'est le stop qui protège.`;
+
+  return `<div class="model-read">
+    <h3>Lecture du modèle</h3>
+    ${rows}
+    <p class="model-note">${note}</p>
+  </div>`;
+}
+
 async function openTicker(tk){
   const panel = document.getElementById('panel');
   panel.classList.add('open');
@@ -657,10 +740,12 @@ async function openTicker(tk){
   document.getElementById('sheetRationale').innerHTML = '';
   document.getElementById('closeBtn').focus();
 
-  let series, feats = null;
+  let series, feats = null, preds = null;
   try { series = await get(`/market/prices/${tk}?limit=180`); }
   catch(e){ document.getElementById('sheetSub').textContent = 'Historique indisponible'; return; }
   try { feats = await get(`/market/features/${tk}`); } catch(e){ /* optionnel */ }
+  // 404 attendu pour les titres ecartes de l'analyse (liquidite insuffisante)
+  try { preds = await get(`/signals/predictions/${tk}`); } catch(e){ preds = null; }
 
   const q = state.companies[tk] || {};
   document.getElementById('sheetSub').textContent =
@@ -682,7 +767,8 @@ async function openTicker(tk){
 
   const sig = state.signals.find(s => s.ticker === tk);
   const news = recentNews(tk);
-  let extra = sig ? `<p class="rationale">${sig.rationale}</p>` : '';
+  let extra = renderModelRead(preds, !!sig);
+  if(sig) extra += `<p class="rationale">${sig.rationale}</p>`;
   if(news.length){
     extra += `<div class="sheet-news"><h3>Actualités récentes</h3>
       <div class="news-list">${news.slice(0,6).map(n => newsRow(n)).join('')}</div></div>`;

@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.api.schemas import HealthOut
 from app.core.database import db_session
+from app.ml.strategy import CONFIG
 
 router = APIRouter(prefix="/api/v1", tags=["status"])
 
@@ -35,6 +36,8 @@ async def system_status():
 
     return HealthOut(
         status=status,
+        strategy_threshold=CONFIG["threshold_up"],
+        strategy_horizon_days=CONFIG["horizon_days"],
         last_trade_date=last_price,
         days_since_last_price=lag,
         total_prices=total or 0,

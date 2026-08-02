@@ -61,7 +61,7 @@ REM Le resume consomme le quota Groq (100 000 jetons/jour, ~2 250 par
 REM resume). La limite de 10 laisse une large marge.
 echo [%date% %time%] --- Actualites --- >> "%LOGFILE%"
 python scripts\collect_news.py >> "%LOGFILE%" 2>&1
-python scripts\enrich_news.py --limit 10 >> "%LOGFILE%" 2>&1
+python scripts\enrich_news.py --limit 30 >> "%LOGFILE%" 2>&1
 
 REM --- ETAPE 5 : explication des mouvements ---
 echo [%date% %time%] --- Explication des mouvements --- >> "%LOGFILE%"
