@@ -28,18 +28,79 @@ PROFILES: dict[str, dict] = {
         "name": "Paper trading v1",
         "capital": 10_000_000,
         "max_positions": 8,
+        "model_version": None,       # None : les signaux du modele ML
         "description": "Reference : capital large, 8 lignes (config du backtest).",
     },
     "reel": {
         "name": "Portefeuille 500k",
         "capital": 500_000,
         "max_positions": 5,
+        "model_version": None,
         "description": (
             "Capital reel envisage : 500 000 FCFA sur 5 lignes de 100 000. "
             "Moins de lignes pour limiter la perte a l'arrondi entier."
         ),
     },
+    # ------------------------------------------------------------------
+    # Strategies de comparaison.
+    #
+    # Elles suivent leurs propres signaux (model_version ALT-*) avec le
+    # MEME capital et le meme nombre de lignes que le portefeuille reel,
+    # pour que la comparaison porte sur la selection et rien d'autre.
+    #
+    # Raison d'etre : le backtest place le ML devant (11,4 %/an contre
+    # 6,0 % pour les Tortues), mais il a ete optimise sur cette periode
+    # alors que les alternatives ne l'ont pas ete. A partir d'aujourd'hui
+    # aucune n'a d'avantage informationnel.
+    # ------------------------------------------------------------------
+    "momentum": {
+        "name": "Comparaison — Momentum",
+        "capital": 500_000,
+        "max_positions": 5,
+        "model_version": "ALT-momentum",
+        "description": (
+            "Momentum croise 6 mois, revision trimestrielle. "
+            "Jegadeesh & Titman 1993."
+        ),
+    },
+    "tortues": {
+        "name": "Comparaison — Tortues",
+        "capital": 500_000,
+        "max_positions": 5,
+        "model_version": "ALT-tortues",
+        "description": (
+            "Cassure du plus haut sur 55 jours. "
+            "Dennis & Eckhardt 1983, systeme 2."
+        ),
+    },
+    "swing": {
+        "name": "Comparaison — Swing",
+        "capital": 500_000,
+        "max_positions": 5,
+        "model_version": "ALT-swing",
+        "description": (
+            "Entree sur repli en tendance haussiere (SMA 50/200, RSI 14 "
+            "sous 45 puis remontee). Parametres canoniques NON ajustes : "
+            "l'optimisation walk-forward les a rendus moins bons "
+            "(12,8 %/an contre 14,6 %), avec des reglages differents a "
+            "chaque fenetre — signe qu'elle captait le bruit."
+        ),
+    },
+    "aveugle": {
+        "name": "Comparaison — Aveugle",
+        "capital": 500_000,
+        "max_positions": 5,
+        "model_version": "ALT-aveugle",
+        "description": (
+            "Les titres les plus liquides, sans aucune prediction. "
+            "Temoin : mesure ce que le modele apporte reellement."
+        ),
+    },
 }
+
+# Profils suivant le modele ML, par opposition aux strategies de comparaison
+ML_PROFILES = ("demo", "reel")
+
 DEFAULT_PROFILE = "reel"
 
 # Retrocompatibilite
@@ -60,17 +121,14 @@ def trailing_stop_level(
     highest_close: float,
     atr_at_entry: float | None,
 ) -> float:
-    """Niveau de stop courant, avec cliquet.
+    """Niveau de stop courant.
 
     Le stop suit le plus haut atteint depuis l'entree, jamais l'inverse.
-    Sa distance se resserre a mesure que le gain latent grandit
-    (voir RATCHET_LEVELS dans strategy.py) : une position a +30% de gain
-    ne peut plus finir en perte, une position a +100% verrouille +70%.
+    La distance vaut max(3 x ATR relatif, plancher 30%) — le plancher
+    protege contre l'ATR ecrase des titres BRVM peu liquides.
     """
-    peak = max(entry_price, highest_close)
-    gain = peak / entry_price - 1
-    pct = compute_stop_pct(entry_price, atr_at_entry, gain_from_entry=gain)
-    return round(peak * (1 - pct), 2)
+    pct = compute_stop_pct(entry_price, atr_at_entry)
+    return round(max(entry_price, highest_close) * (1 - pct), 2)
 
 
 def evaluate_exit(

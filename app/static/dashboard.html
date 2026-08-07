@@ -150,6 +150,15 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
 .tag.MEDIUM{border-color:var(--gold);color:var(--gold)}
 
 /* ---------- actualites ---------- */
+.strat-pick{display:flex;gap:.4rem;flex-wrap:wrap;margin:-.3rem 0 1rem}
+.strat{background:0;border:1px solid var(--line);color:var(--muted);
+  font-family:var(--mono);font-size:.68rem;letter-spacing:.06em;
+  text-transform:uppercase;padding:.3rem .7rem;cursor:pointer}
+.strat:hover{color:var(--paper)}
+.strat[aria-pressed="true"]{border-color:var(--gold);color:var(--gold)}
+.strat .n{opacity:.6;margin-left:.35rem}
+.strat-note{font-size:.78rem;color:var(--muted);margin-bottom:.9rem;
+  padding-left:.7rem;border-left:2px solid var(--line);max-width:64ch}
 .filters{display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:1rem}
 .filter{background:0;border:1px solid var(--line);color:var(--muted);
   font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;
@@ -267,7 +276,8 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
         <h2>Convictions du jour</h2>
         <span class="count" id="convCount"></span>
       </div>
-      <p class="note">Titres pour lesquels le modèle 90 jours dépasse 70 % de probabilité de hausse. Le stop indiqué est le niveau de sortie initial ; il se resserre à mesure des gains.</p>
+      <div class="strat-pick" id="stratPick"></div>
+      <p class="strat-note" id="stratNote"></p>
       <div class="convictions" id="convictions"></div>
     </section>
 
@@ -348,6 +358,7 @@ const state = {
   quotes: [], signals: [], chart: null, newsByTicker: {},
   news: [], newsFilter: 'tous', companies: {},
   threshold: 0.70, horizonDays: 90,
+  strategy: 'ml', strategies: [],
 };
 
 const fmt = n => Number(n).toLocaleString('fr-FR', {maximumFractionDigits:0});
@@ -392,6 +403,12 @@ async function boot(){
         get('/explanations?limit=25'), get('/status'), get('/portfolio'),
         get('/news?days=21&limit=60'), get('/news/by-ticker?days=30')
       ]);
+    try {
+      const all = await get('/signals/strategies');
+      state.strategies = all
+        .map(s => ({...s, key: s.is_model ? 'ml' : s.key}))
+        .filter(s => ['ml','momentum','tortues','swing','aveugle'].includes(s.key));
+    } catch(e){ state.strategies = []; }
   } catch(e){
     document.getElementById('breadth').innerHTML =
       '<span>Impossible de joindre l\'API. Vérifier que le serveur tourne : ' +
@@ -419,6 +436,7 @@ async function boot(){
   document.getElementById('tabPf').textContent = folios.length || '';
   document.getElementById('tabNews').textContent = state.news.length || '';
 
+  renderStrategyPicker();
   renderConvictions(signals);
   renderCote(quotes, signals);
   renderMoves(moves);
@@ -427,13 +445,88 @@ async function boot(){
 }
 
 /* ---------- convictions ---------- */
+// Les strategies de comparaison ecrivent dans la meme table que le modele.
+// Leur "probabilite" est en realite un score de priorite : 0,99 signifie
+// "premier du classement", pas "99 % de chances de hausse". Les afficher
+// ensemble serait trompeur, d'ou ce selecteur.
+const STRAT_INFO = {
+  ml: {
+    label: 'Modèle',
+    note: `Titres pour lesquels le modèle 90 jours dépasse le seuil de
+      conviction. Le pourcentage est une probabilité estimée. Le stop indiqué
+      est le niveau de sortie initial ; il se resserre à mesure des gains.`,
+  },
+  momentum: {
+    label: 'Momentum',
+    note: `Les titres les plus performants sur 6 mois, révision trimestrielle.
+      Jegadeesh &amp; Titman 1993. <b>Le pourcentage est un rang, pas une
+      probabilité</b> : 99 % signifie « premier du classement ». Stratégie de
+      comparaison suivie en portefeuille papier, pas une recommandation.`,
+  },
+  tortues: {
+    label: 'Tortues',
+    note: `Titres franchissant leur plus haut de 55 séances. Richard Dennis
+      &amp; William Eckhardt, 1983. <b>Le pourcentage mesure l'ampleur de la
+      cassure</b>, pas une probabilité. Stratégie de comparaison.`,
+  },
+  swing: {
+    label: 'Swing',
+    note: `Entrée sur repli dans une tendance haussière : cours au-dessus de
+      sa moyenne 50, RSI descendu sous 45 puis remonté. Analyse technique
+      classique, <b>paramètres non ajustés</b> — les optimiser sur ces données
+      les a rendus moins bons. <b>Le pourcentage mesure la profondeur du
+      repli</b>, pas une probabilité.`,
+  },
+  aveugle: {
+    label: 'Aveugle',
+    note: `Les titres les plus liquides, <b>sans aucune prédiction</b>. Témoin
+      de référence : il mesure ce que le modèle apporte par rapport au hasard.
+      Le pourcentage est un rang de liquidité.`,
+  },
+};
+
+function renderStrategyPicker(){
+  const box = document.getElementById('stratPick');
+  if(!state.strategies.length){
+    box.innerHTML = '';
+    document.getElementById('stratNote').innerHTML = STRAT_INFO.ml.note;
+    return;
+  }
+  box.innerHTML = state.strategies.map(s => {
+    const info = STRAT_INFO[s.key] || {label: s.key};
+    return `<button class="strat" data-strat="${s.key}"
+        aria-pressed="${s.key === state.strategy}">${info.label}` +
+      `<span class="n">${s.signals}</span></button>`;
+  }).join('');
+  const info = STRAT_INFO[state.strategy] || {};
+  document.getElementById('stratNote').innerHTML = info.note || '';
+}
+
+async function selectStrategy(key){
+  state.strategy = key;
+  renderStrategyPicker();
+  const path = key === 'ml' ? '/signals/buy' : `/signals/buy?strategy=${key}`;
+  let signals = [];
+  try { signals = await get(path); } catch(e){ signals = []; }
+  state.signals = signals;
+  renderConvictions(signals);
+  // Les pastilles sur la cote ne marquent que les convictions du modele
+  renderCote(state.quotes, key === 'ml' ? signals : []);
+}
+
 function renderConvictions(signals){
   const box = document.getElementById('convictions');
+  const sInfo = STRAT_INFO[state.strategy] || {};
   document.getElementById('convCount').textContent =
-    signals.length ? signals.length + (signals.length>1?' titres':' titre') : '';
+    signals.length
+      ? `${signals.length} titre${signals.length>1?'s':''}` +
+        (state.strategy !== 'ml' ? ` · ${sInfo.label}` : '')
+      : '';
   if(!signals.length){
-    box.innerHTML = '<p class="empty">Aucun titre ne dépasse le seuil aujourd\'hui. ' +
-      'Le modèle reste à l\'écart.</p>';
+    box.innerHTML = state.strategy === 'ml'
+      ? '<p class="empty">Aucun titre ne dépasse le seuil aujourd\'hui. ' +
+        'Le modèle reste à l\'écart.</p>'
+      : '<p class="empty">Aucun signal pour cette stratégie aujourd\'hui.</p>';
     return;
   }
   box.innerHTML = signals.map(s => {
@@ -816,6 +909,8 @@ function drawChart(series){
 
 function closePanel(){ document.getElementById('panel').classList.remove('open'); }
 document.addEventListener('click', e => {
+  const stratBtn = e.target.closest('.strat');
+  if(stratBtn){ selectStrategy(stratBtn.dataset.strat); return; }
   if(e.target.closest('.news-row')) return;   // laisser le lien s'ouvrir
   const btn = e.target.closest('[data-tk]');
   if(btn) return openTicker(btn.dataset.tk);

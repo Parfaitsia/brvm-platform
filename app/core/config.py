@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     HUGGINGFACE_TOKEN: str = ""
     HUGGINGFACE_MODEL: str = "mistralai/Mixtral-8x7B-Instruct-v0.1"
 
+# ---- Alertes -----------------------------------------------------
+    # Vides = alertes desactivees, le systeme fonctionne normalement.
+    ALERT_EMAIL_TO: str = ""
+    ALERT_EMAIL_FROM: str = ""
+    ALERT_SMTP_HOST: str = "smtp.gmail.com"
+    ALERT_SMTP_PORT: int = 587
+    ALERT_SMTP_USER: str = ""
+    ALERT_SMTP_PASSWORD: str = ""
     # ---- CORS -------------------------------------------------------------
     CORS_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
 

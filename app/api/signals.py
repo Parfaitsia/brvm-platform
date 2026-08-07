@@ -12,11 +12,19 @@ from app.core.database import db_session
 
 router = APIRouter(prefix="/api/v1/signals", tags=["signals"])
 
+# Les strategies de comparaison ecrivent dans la meme table avec un
+# model_version prefixe. Sans filtre, le tableau de bord melangerait les
+# convictions du modele et les scores de priorite des alternatives — qui
+# n'ont aucun sens probabiliste (une valeur de 0,99 y signifie "premier du
+# classement", pas "99 % de chances de hausse").
+ALT_PREFIX = "ALT-"
+
 
 async def _fetch_signals(
     as_of: date | None = None,
     action: str | None = None,
     min_probability: float = 0.0,
+    strategy: str | None = None,
 ) -> list[SignalOut]:
     """Logique metier, avec de vrais defauts Python.
 
@@ -27,11 +35,37 @@ async def _fetch_signals(
     clauses = ["s.probability_up >= :minp"]
     params: dict = {"minp": min_probability}
 
+    # strategy : None = le modele ML seul (defaut), "all" = tout,
+    # sinon le nom d'une strategie de comparaison.
+    if strategy is None:
+        clauses.append(
+            f"(s.model_version IS NULL "
+            f"OR s.model_version NOT LIKE '{ALT_PREFIX}%')"
+        )
+    elif strategy != "all":
+        clauses.append("s.model_version = :strat")
+        params["strat"] = f"{ALT_PREFIX}{strategy}"
+
     if as_of:
         clauses.append("s.as_of_date = :d")
         params["d"] = as_of
     else:
-        clauses.append("s.as_of_date = (SELECT MAX(as_of_date) FROM signals)")
+        # La date la plus recente PARMI les signaux retenus : sans cela, un
+        # signal alternatif emis plus tard masquerait ceux du modele.
+        if strategy is None:
+            sub = (
+                f"SELECT MAX(as_of_date) FROM signals WHERE "
+                f"model_version IS NULL OR model_version "
+                f"NOT LIKE '{ALT_PREFIX}%'"
+            )
+        elif strategy == "all":
+            sub = "SELECT MAX(as_of_date) FROM signals"
+        else:
+            sub = (
+                f"SELECT MAX(as_of_date) FROM signals "
+                f"WHERE model_version = '{ALT_PREFIX}' || :strat"
+            )
+        clauses.append(f"s.as_of_date = ({sub})")
     if action:
         clauses.append("s.action = CAST(:act AS signal_action)")
         params["act"] = action
@@ -69,15 +103,55 @@ async def list_signals(
     as_of: date | None = None,
     action: str | None = Query(None, pattern="^(BUY|SELL|HOLD)$"),
     min_probability: float = Query(0.0, ge=0.0, le=1.0),
+    strategy: str | None = Query(
+        None,
+        description="momentum, tortues, aveugle, ou 'all'. "
+                    "Par defaut : le modele ML seul.",
+    ),
 ):
     """Signaux d'une seance (par defaut la plus recente)."""
-    return await _fetch_signals(as_of, action, min_probability)
+    return await _fetch_signals(as_of, action, min_probability, strategy)
 
 
 @router.get("/buy", response_model=list[SignalOut])
-async def buy_signals(as_of: date | None = None):
-    """Raccourci : signaux d'achat de la derniere seance."""
-    return await _fetch_signals(as_of=as_of, action="BUY")
+async def buy_signals(
+    as_of: date | None = None,
+    strategy: str | None = Query(None),
+):
+    """Signaux d'achat de la derniere seance.
+
+    Par defaut, uniquement ceux du modele ML : les strategies de
+    comparaison ont leur propre parametre.
+    """
+    return await _fetch_signals(as_of=as_of, action="BUY", strategy=strategy)
+
+
+@router.get("/strategies", response_model=list[dict])
+async def list_strategies():
+    """Strategies ayant emis des signaux, avec leur volume."""
+    async with db_session() as session:
+        rows = (
+            await session.execute(
+                text("""
+                    SELECT COALESCE(model_version, 'ML') AS version,
+                           COUNT(*) AS total,
+                           MAX(as_of_date) AS derniere
+                    FROM signals
+                    WHERE action = 'BUY'
+                    GROUP BY 1 ORDER BY 1
+                """)
+            )
+        ).all()
+    return [
+        {
+            "version": r[0],
+            "key": r[0][len(ALT_PREFIX):] if r[0].startswith(ALT_PREFIX) else "ml",
+            "is_model": not r[0].startswith(ALT_PREFIX),
+            "signals": r[1],
+            "last_date": r[2].isoformat() if r[2] else None,
+        }
+        for r in rows
+    ]
 
 
 @router.get("/history/{ticker}", response_model=list[SignalOut])

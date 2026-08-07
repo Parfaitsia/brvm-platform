@@ -26,6 +26,7 @@ from app.ml.strategy import CONFIG, STRATEGY_VERSION
 from app.services.paper_trading import (
     DEFAULT_PROFILE,
     DEFAULT_USER_ID,
+    ML_PROFILES,
     PROFILES,
     evaluate_exit,
     position_quantity,
@@ -204,18 +205,36 @@ async def open_new_positions(
     # On prend les signaux de la derniere seance qui a DEJA une seance
     # suivante : les signaux sont calcules apres cloture, donc ceux du jour
     # ne sont pas encore executables (pas de cours d'execution disponible).
+    # Chaque profil ne lit que SES signaux : le modele ML pour les profils
+    # de reference, la strategie correspondante pour les comparaisons.
+    version = profile.get("model_version")
+    if version:
+        version_clause = "AND s.model_version = :ver"
+        params = {"ver": version}
+    else:
+        # Les signaux du modele ML : tout sauf les strategies de comparaison
+        version_clause = (
+            "AND (s.model_version IS NULL OR s.model_version NOT LIKE 'ALT-%')"
+        )
+        params = {}
+
     signals = (
         await session.execute(
-            text("""
-                SELECT s.id, s.company_id, c.ticker, s.as_of_date, s.probability_up
+            text(f"""
+                SELECT s.id, s.company_id, c.ticker, s.as_of_date,
+                       s.probability_up
                 FROM signals s JOIN companies c ON c.id = s.company_id
                 WHERE s.action = 'BUY'
+                  {version_clause}
                   AND s.as_of_date = (
-                      SELECT MAX(as_of_date) FROM signals
-                      WHERE as_of_date < (SELECT MAX(trade_date) FROM prices)
+                      SELECT MAX(as_of_date) FROM signals s2
+                      WHERE s2.action = 'BUY'
+                        {version_clause.replace('s.', 's2.')}
+                        AND s2.as_of_date < (SELECT MAX(trade_date) FROM prices)
                   )
                 ORDER BY s.probability_up DESC
-            """)
+            """),
+            params,
         )
     ).all()
 
@@ -441,10 +460,94 @@ async def run_profile(session, profile: dict, dry: bool) -> None:
     await report(session, pid, profile)
 
 
+async def comparison_table(session, keys: list[str]) -> None:
+    """Tableau recapitulatif quand plusieurs portefeuilles sont suivis."""
+    rows = []
+    for key in keys:
+        profile = PROFILES[key]
+        pf = (
+            await session.execute(
+                text("""
+                    SELECT id, initial_capital_xof, current_cash_xof
+                    FROM portfolios WHERE user_id = :u AND name = :n
+                """),
+                {"u": DEFAULT_USER_ID, "n": profile["name"]},
+            )
+        ).first()
+        if not pf:
+            continue
+        pid, initial, cash = pf[0], float(pf[1]), float(pf[2])
+
+        market = (
+            await session.execute(
+                text("""
+                    SELECT COALESCE(SUM(
+                        p.quantity * (
+                            SELECT close_price FROM prices pr
+                            WHERE pr.company_id = p.company_id
+                            ORDER BY pr.trade_date DESC LIMIT 1
+                        )
+                    ), 0), COUNT(*)
+                    FROM portfolio_positions p
+                    WHERE p.portfolio_id = :pid AND p.closed_at IS NULL
+                """),
+                {"pid": pid},
+            )
+        ).first()
+        market_value, n_open = float(market[0]), int(market[1])
+
+        closed = (
+            await session.execute(
+                text("""
+                    SELECT COUNT(*), COALESCE(SUM(realized_pnl_xof), 0)
+                    FROM portfolio_positions
+                    WHERE portfolio_id = :pid AND closed_at IS NOT NULL
+                """),
+                {"pid": pid},
+            )
+        ).first()
+
+        total = cash + market_value
+        rows.append({
+            "key": key,
+            "name": profile["name"],
+            "perf": (total - initial) / initial * 100 if initial else 0.0,
+            "open": n_open,
+            "closed": int(closed[0]),
+            "realized": float(closed[1]),
+        })
+
+    if len(rows) < 2:
+        return
+
+    print(f"\n{'='*74}")
+    print(f"  COMPARAISON DES PORTEFEUILLES")
+    print(f"{'='*74}")
+    print(f"  {'PORTEFEUILLE':<30}{'PERF':>9}{'OUVERTES':>10}"
+          f"{'FERMEES':>9}{'REALISE':>14}")
+    print(f"  {'-'*70}")
+    for r in sorted(rows, key=lambda x: x["perf"], reverse=True):
+        print(f"  {r['name']:<30}{r['perf']:>+8.2f}%{r['open']:>10}"
+              f"{r['closed']:>9}{r['realized']:>+13,.0f}")
+
+    ml = next((r for r in rows if r["key"] == "reel"), None)
+    blind = next((r for r in rows if r["key"] == "aveugle"), None)
+    if ml and blind:
+        gap = ml["perf"] - blind["perf"]
+        print(f"\n  Modele contre selection aveugle : {gap:+.2f} point(s)")
+        print(f"  C'est la mesure qui compte : elle dit si la prediction")
+        print(f"  apporte quelque chose que le hasard n'apporte pas.")
+    print(f"\n  Ces chiffres ne signifient rien avant plusieurs mois : les")
+    print(f"  positions durent jusqu'a 180 seances.")
+
+
 async def main(dry: bool, profile_keys: list[str]) -> None:
     async with db_session() as session:
         for key in profile_keys:
             await run_profile(session, PROFILES[key], dry)
+
+        if len(profile_keys) > 1:
+            await comparison_table(session, profile_keys)
 
     if dry:
         print("\n  MODE RAPPORT : aucune modification enregistree.")
@@ -461,6 +564,13 @@ if __name__ == "__main__":
                         help=f"Portefeuille a traiter (defaut : {DEFAULT_PROFILE})")
     parser.add_argument("--all", action="store_true",
                         help="Traiter tous les portefeuilles")
+    parser.add_argument("--ml", action="store_true",
+                        help="Seulement les portefeuilles suivant le modele")
     args = parser.parse_args()
-    keys = list(PROFILES.keys()) if args.all else [args.profile]
+    if args.all:
+        keys = list(PROFILES.keys())
+    elif args.ml:
+        keys = list(ML_PROFILES)
+    else:
+        keys = [args.profile]
     asyncio.run(main(args.report, keys))
