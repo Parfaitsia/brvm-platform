@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.api.schemas import PredictionOut, SignalOut
 from app.core.database import db_session
+from app.services.trade_rules import rules_for, stop_level
 
 router = APIRouter(prefix="/api/v1/signals", tags=["signals"])
 
@@ -61,10 +62,9 @@ async def _fetch_signals(
         elif strategy == "all":
             sub = "SELECT MAX(as_of_date) FROM signals"
         else:
-            sub = (
-                f"SELECT MAX(as_of_date) FROM signals "
-                f"WHERE model_version = '{ALT_PREFIX}' || :strat"
-            )
+            # :strat contient DEJA le prefixe (voir plus haut) : le
+            # concatener une seconde fois cherchait 'ALT-ALT-swing'.
+            sub = "SELECT MAX(as_of_date) FROM signals WHERE model_version = :strat"
         clauses.append(f"s.as_of_date = ({sub})")
     if action:
         clauses.append("s.action = CAST(:act AS signal_action)")
@@ -126,9 +126,36 @@ async def buy_signals(
     return await _fetch_signals(as_of=as_of, action="BUY", strategy=strategy)
 
 
+@router.get("/rules", response_model=dict)
+async def trading_rules(
+    strategy: str = Query("ml", description="ml, momentum, tortues, swing, aveugle"),
+    entry_price: float | None = Query(None, ge=0),
+):
+    """Regles d'entree et de sortie d'une strategie.
+
+    Repond a trois questions que les signaux seuls ne couvrent pas :
+    quand acheter, quand vendre, et ce qui declenche le signal.
+    """
+    return rules_for(strategy, entry_price)
+
+
+@router.get("/stop-level", response_model=dict)
+async def compute_stop(
+    entry_price: float = Query(..., gt=0),
+    highest: float | None = Query(None, gt=0),
+):
+    """Niveau de stop courant et gain deja verrouille."""
+    return stop_level(entry_price, highest)
+
+
 @router.get("/strategies", response_model=list[dict])
 async def list_strategies():
-    """Strategies ayant emis des signaux, avec leur volume."""
+    """Strategies ayant emis des signaux, avec leur volume.
+
+    Les versions successives du modele (v1.0.0, v1.1.0...) sont regroupees
+    en une seule entree : ce sont le meme systeme, pas des strategies
+    differentes.
+    """
     async with db_session() as session:
         rows = (
             await session.execute(
@@ -142,87 +169,29 @@ async def list_strategies():
                 """)
             )
         ).all()
-    return [
-        {
-            "version": r[0],
-            "key": r[0][len(ALT_PREFIX):] if r[0].startswith(ALT_PREFIX) else "ml",
-            "is_model": not r[0].startswith(ALT_PREFIX),
-            "signals": r[1],
-            "last_date": r[2].isoformat() if r[2] else None,
-        }
-        for r in rows
-    ]
 
+    grouped: dict[str, dict] = {}
+    for version, total, derniere in rows:
+        is_alt = version.startswith(ALT_PREFIX)
+        key = version[len(ALT_PREFIX):] if is_alt else "ml"
+        entry = grouped.setdefault(key, {
+            "key": key,
+            "is_model": not is_alt,
+            "signals": 0,
+            "last_date": None,
+            "versions": [],
+        })
+        entry["signals"] += total
+        entry["versions"].append(version)
+        iso = derniere.isoformat() if derniere else None
+        if iso and (entry["last_date"] is None or iso > entry["last_date"]):
+            entry["last_date"] = iso
 
-@router.get("/history/{ticker}", response_model=list[SignalOut])
-async def signal_history(ticker: str, limit: int = Query(60, ge=1, le=500)):
-    """Historique des signaux d'un titre."""
-    async with db_session() as session:
-        rows = (
-            await session.execute(
-                text("""
-                    SELECT c.ticker, c.name, s.as_of_date, s.action,
-                           s.horizon_days, s.probability_up, s.entry_price,
-                           s.stop_loss, s.position_size_pct, s.rationale,
-                           s.model_version
-                    FROM signals s JOIN companies c ON c.id = s.company_id
-                    WHERE c.ticker = :t
-                    ORDER BY s.as_of_date DESC
-                    LIMIT :lim
-                """),
-                {"t": ticker.upper(), "lim": limit},
-            )
-        ).all()
-
-    if not rows:
-        raise HTTPException(404, f"Aucun signal pour {ticker.upper()}")
-
-    return [
-        SignalOut(
-            ticker=r[0], name=r[1], as_of_date=r[2], action=str(r[3]),
-            horizon_days=r[4], probability_up=float(r[5]),
-            entry_price=r[6], stop_loss=r[7],
-            position_size_pct=float(r[8]) if r[8] is not None else None,
-            rationale=r[9], model_version=r[10],
-        )
-        for r in rows
-    ]
-
-
-@router.get("/predictions/{ticker}", response_model=list[PredictionOut])
-async def predictions(ticker: str, as_of: date | None = None):
-    """Predictions brutes (3 horizons) pour un titre."""
-    clauses = ["c.ticker = :t"]
-    params: dict = {"t": ticker.upper()}
-    if as_of:
-        clauses.append("pr.as_of_date = :d")
-        params["d"] = as_of
-    else:
-        clauses.append(
-            "pr.as_of_date = (SELECT MAX(as_of_date) FROM predictions)"
-        )
-
-    async with db_session() as session:
-        rows = (
-            await session.execute(
-                text(f"""
-                    SELECT c.ticker, pr.as_of_date, pr.horizon_days,
-                           pr.probability_up, pr.model_name, pr.model_version
-                    FROM predictions pr JOIN companies c ON c.id = pr.company_id
-                    WHERE {' AND '.join(clauses)}
-                    ORDER BY pr.horizon_days
-                """),
-                params,
-            )
-        ).all()
-
-    if not rows:
-        raise HTTPException(404, f"Aucune prediction pour {ticker.upper()}")
-
-    return [
-        PredictionOut(
-            ticker=r[0], as_of_date=r[1], horizon_days=r[2],
-            probability_up=float(r[3]), model_name=r[4], model_version=r[5],
-        )
-        for r in rows
-    ]
+    # Le modele en premier, les strategies de comparaison ensuite
+    out = sorted(
+        grouped.values(),
+        key=lambda e: (not e["is_model"], e["key"]),
+    )
+    for e in out:
+        e["version"] = ", ".join(sorted(e.pop("versions")))
+    return out

@@ -150,6 +150,103 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
 .tag.MEDIUM{border-color:var(--gold);color:var(--gold)}
 
 /* ---------- actualites ---------- */
+/* ---------- mes portefeuilles ---------- */
+.mp-new{border:1px solid var(--line);background:var(--ink-2);padding:1rem 1.1rem;
+  margin-bottom:1.5rem}
+.mp-new h3{font-family:var(--display);font-weight:600;font-size:.92rem;
+  margin-bottom:.7rem}
+.mp-form{display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:.25rem}
+.field label{font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted)}
+.field input,.field select{background:var(--ink);border:1px solid var(--line);
+  color:var(--paper);font-family:var(--mono);font-size:.82rem;padding:.4rem .6rem;
+  min-width:9rem}
+.field input:focus,.field select:focus{outline:1px solid var(--gold);
+  outline-offset:0;border-color:var(--gold)}
+.btn{background:0;border:1px solid var(--gold);color:var(--gold);font:inherit;
+  font-size:.82rem;padding:.42rem 1rem;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--gold);color:var(--ink)}
+.btn.ghost{border-color:var(--line);color:var(--muted)}
+.btn.ghost:hover{background:0;border-color:var(--paper);color:var(--paper)}
+.btn.small{font-size:.7rem;padding:.22rem .55rem}
+.mp{border:1px solid var(--line);background:var(--ink-2);margin-bottom:1.5rem}
+.mp-head{padding:.9rem 1.1rem;border-bottom:1px solid var(--line);
+  display:flex;justify-content:space-between;align-items:baseline;gap:1rem;
+  flex-wrap:wrap}
+.mp-name{font-family:var(--display);font-weight:600;font-size:1.05rem}
+.mp-perf{font-family:var(--mono);font-weight:600;font-size:1.2rem}
+.mp-perf.up{color:var(--jade)} .mp-perf.down{color:var(--clay)}
+.mp-perf.flat{color:var(--muted)}
+.mp-stats{display:flex;gap:1.6rem;padding:.7rem 1.1rem;flex-wrap:wrap;
+  font-family:var(--mono);font-size:.72rem;color:var(--muted);
+  border-bottom:1px solid var(--line)}
+.mp-stats b{color:var(--paper);font-weight:500;display:block;font-size:.9rem}
+.mp-buy{padding:.8rem 1.1rem;border-bottom:1px solid var(--line);
+  background:var(--ink-3)}
+.pos{padding:.9rem 1.1rem;border-bottom:1px solid var(--ink-3)}
+.pos:last-child{border-bottom:0}
+.pos-top{display:flex;justify-content:space-between;align-items:baseline;
+  gap:1rem;flex-wrap:wrap;margin-bottom:.5rem}
+.pos-id{font-family:var(--mono)}
+.pos-tk{font-weight:600;font-size:1rem;letter-spacing:.03em}
+.pos-name{font-size:.72rem;color:var(--muted)}
+.verdict{font-family:var(--mono);font-size:.68rem;letter-spacing:.1em;
+  text-transform:uppercase;padding:.2rem .55rem;border:1px solid var(--line)}
+.verdict.vendre{border-color:var(--clay);color:var(--clay)}
+.verdict.surveiller{border-color:var(--gold);color:var(--gold)}
+.verdict.conserver{border-color:var(--jade);color:var(--jade)}
+.pos-why{font-size:.78rem;color:var(--muted);margin-bottom:.6rem}
+.pos-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));
+  gap:1px;background:var(--line);margin-bottom:.6rem}
+.pos-cell{background:var(--ink-2);padding:.45rem .6rem}
+.pos-cell dt{font-family:var(--mono);font-size:.58rem;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.15rem}
+.pos-cell dd{font-family:var(--mono);font-size:.88rem}
+.pos-cell dd.up{color:var(--jade)} .pos-cell dd.down{color:var(--clay)}
+.pos-cell dd.warn{color:var(--gold)}
+.by-strat{display:flex;gap:.3rem;flex-wrap:wrap;margin:.4rem 0 .1rem}
+.by-strat span{font-family:var(--mono);font-size:.6rem;letter-spacing:.06em;
+  text-transform:uppercase;padding:.08rem .4rem;border:1px solid var(--line);
+  color:var(--muted)}
+.by-strat span.model{border-color:var(--gold);color:var(--gold)}
+.held{display:inline-flex;align-items:center;gap:.3rem;font-family:var(--mono);
+  font-size:.63rem;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--jade);margin-top:.5rem}
+.held::before{content:'';width:5px;height:5px;background:var(--jade);border-radius:50%}
+.held.none{color:var(--muted)}
+.held.none::before{background:var(--line)}
+.conv-buy{margin-top:.6rem;display:flex;gap:.35rem;align-items:center}
+.conv-buy select,.conv-buy input{background:var(--ink);border:1px solid var(--line);
+  color:var(--paper);font-family:var(--mono);font-size:.7rem;padding:.22rem .4rem}
+.conv-buy select{max-width:8.5rem}
+.conv-buy input{width:3.4rem}
+.gauge-stop{position:relative;height:6px;background:var(--ink-3);margin:.5rem 0 .3rem}
+.gauge-stop i{display:block;height:100%;background:var(--jade)}
+.gauge-stop i.near{background:var(--gold)}
+.gauge-legend{display:flex;justify-content:space-between;font-family:var(--mono);
+  font-size:.62rem;color:var(--muted)}
+.mp-empty{padding:1.2rem 1.1rem;color:var(--muted);font-size:.86rem}
+.mp-msg{font-family:var(--mono);font-size:.75rem;padding:.5rem 1.1rem}
+.mp-msg.err{color:var(--clay)} .mp-msg.ok{color:var(--jade)}
+
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:1px;
+  background:var(--line);margin-bottom:1.4rem}
+.rule{background:var(--ink-2);padding:.9rem 1.1rem}
+.rule h4{font-family:var(--mono);font-size:.63rem;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+.rule-main{font-size:.86rem;line-height:1.45;margin-bottom:.45rem}
+.rule-main b{color:var(--gold);font-weight:500}
+.rule-sub{font-size:.76rem;color:var(--muted);line-height:1.45}
+.rule-sub + .rule-sub{margin-top:.35rem}
+.ladder{margin-top:.6rem;font-family:var(--mono);font-size:.72rem}
+.ladder-row{display:grid;grid-template-columns:1fr auto auto;gap:.6rem;
+  padding:.18rem 0;color:var(--muted)}
+.ladder-row b{color:var(--paper);font-weight:500}
+.ladder-row .lock.up{color:var(--jade)}
+.ladder-head{border-bottom:1px solid var(--line);padding-bottom:.2rem;
+  margin-bottom:.25rem;font-size:.6rem;letter-spacing:.1em;text-transform:uppercase}
+@media (max-width:720px){.rules{grid-template-columns:1fr}}
 .strat-pick{display:flex;gap:.4rem;flex-wrap:wrap;margin:-.3rem 0 1rem}
 .strat{background:0;border:1px solid var(--line);color:var(--muted);
   font-family:var(--mono);font-size:.68rem;letter-spacing:.06em;
@@ -267,6 +364,8 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
       Portefeuilles<span class="badge" id="tabPf"></span></button>
     <button class="tab" role="tab" aria-selected="false" data-panel="actualites">
       Actualités<span class="badge" id="tabNews"></span></button>
+    <button class="tab" role="tab" aria-selected="false" data-panel="mesportefeuilles">
+      Mes portefeuilles<span class="badge" id="tabMine"></span></button>
   </nav>
 
   <!-- ================= MARCHE ================= -->
@@ -278,6 +377,7 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
       </div>
       <div class="strat-pick" id="stratPick"></div>
       <p class="strat-note" id="stratNote"></p>
+      <div class="rules" id="tradeRules"></div>
       <div class="convictions" id="convictions"></div>
     </section>
 
@@ -330,6 +430,34 @@ h2{font-family:var(--display);font-weight:600;font-size:1.05rem;letter-spacing:.
     </section>
   </div>
 
+  <div class="panel" id="panel-mesportefeuilles" role="tabpanel" hidden>
+    <section class="block">
+      <div class="block-head">
+        <h2>Mes portefeuilles</h2>
+        <span class="count" id="mineCount"></span>
+      </div>
+      <p class="note">Tes propres positions, saisies à la main. Le système calcule où en est chacune selon les règles de la stratégie : stop à cliquet, échéance de 180 séances. Distinct des six portefeuilles de test, qui sont pilotés automatiquement.</p>
+
+      <div class="mp-new">
+        <h3>Créer un portefeuille</h3>
+        <div class="mp-form">
+          <div class="field">
+            <label for="npName">Nom</label>
+            <input id="npName" type="text" placeholder="Mon portefeuille" maxlength="100">
+          </div>
+          <div class="field">
+            <label for="npCapital">Capital (FCFA)</label>
+            <input id="npCapital" type="number" value="500000" min="1000" step="10000">
+          </div>
+          <button class="btn" id="npCreate">Créer</button>
+        </div>
+        <p class="mp-msg" id="npMsg"></p>
+      </div>
+
+      <div id="myPortfolios"></div>
+    </section>
+  </div>
+
   <p class="foot">
     Aide à la décision produite par un modèle statistique entraîné sur l'historique 2015-2026.
     Ce n'est pas un conseil en investissement : l'investissement en bourse comporte un risque
@@ -358,7 +486,7 @@ const state = {
   quotes: [], signals: [], chart: null, newsByTicker: {},
   news: [], newsFilter: 'tous', companies: {},
   threshold: 0.70, horizonDays: 90,
-  strategy: 'ml', strategies: [],
+  strategy: 'ml', strategies: [], mine: [], holdings: {},
 };
 
 const fmt = n => Number(n).toLocaleString('fr-FR', {maximumFractionDigits:0});
@@ -436,7 +564,10 @@ async function boot(){
   document.getElementById('tabPf').textContent = folios.length || '';
   document.getElementById('tabNews').textContent = state.news.length || '';
 
+  await loadMyPortfolios();
   renderStrategyPicker();
+  try { renderRules(await get('/signals/rules?strategy=ml')); }
+  catch(e){ renderRules(null); }
   renderConvictions(signals);
   renderCote(quotes, signals);
   renderMoves(moves);
@@ -505,6 +636,8 @@ function renderStrategyPicker(){
 async function selectStrategy(key){
   state.strategy = key;
   renderStrategyPicker();
+  try { renderRules(await get(`/signals/rules?strategy=${key}`)); }
+  catch(e){ renderRules(null); }
   const path = key === 'ml' ? '/signals/buy' : `/signals/buy?strategy=${key}`;
   let signals = [];
   try { signals = await get(path); } catch(e){ signals = []; }
@@ -512,6 +645,235 @@ async function selectStrategy(key){
   renderConvictions(signals);
   // Les pastilles sur la cote ne marquent que les convictions du modele
   renderCote(state.quotes, key === 'ml' ? signals : []);
+}
+
+/* ---------- mes portefeuilles ---------- */
+function posCell(label, value, cls){
+  return `<div class="pos-cell"><dt>${label}</dt>
+    <dd class="${cls || ''}">${value}</dd></div>`;
+}
+
+function renderPosition(pf, p){
+  const cls = p.action.toLowerCase();
+  // Jauge : part du chemin parcouru entre le stop et le plus haut atteint
+  const span = p.highest_since_entry - p.stop_level;
+  const done = span > 0
+    ? Math.max(0, Math.min(100, (p.current_price - p.stop_level) / span * 100))
+    : 100;
+  const near = p.stop_distance_pct > -12;
+
+  return `<article class="pos">
+    <div class="pos-top">
+      <div class="pos-id">
+        <div class="pos-tk">${p.ticker}</div>
+        <div class="pos-name">${p.name || ''}${p.sector ? ' · ' + p.sector : ''}</div>
+      </div>
+      <div>
+        <span class="verdict ${cls}">${p.action}</span>
+        <button class="btn ghost small" data-sell="${p.id}"
+          data-pf="${pf.id}" data-tk="${p.ticker}"
+          data-px="${p.current_price}">Vendre</button>
+      </div>
+    </div>
+    <p class="pos-why">${p.action_reason}.</p>
+    ${(p.signaled_by && p.signaled_by.length)
+      ? `<div class="by-strat">${p.signaled_by.map(s =>
+          `<span class="${s === 'modèle' ? 'model' : ''}">${s}</span>`).join('')}</div>`
+      : ''}
+
+    <dl class="pos-grid">
+      ${posCell('Quantité', fmt(p.quantity))}
+      ${posCell('Entrée', fmt(p.entry_price))}
+      ${posCell('Cours', fmt(p.current_price),
+                p.current_price >= p.entry_price ? 'up' : 'down')}
+      ${posCell('Stop', fmt(p.stop_level), near ? 'warn' : '')}
+      ${posCell('Marge', p.stop_distance_pct.toFixed(0) + ' %', near ? 'warn' : '')}
+      ${posCell('Verrouillé', (p.locked_gain_pct > 0 ? '+' : '') +
+                p.locked_gain_pct.toFixed(0) + ' %',
+                p.locked_gain_pct > 0 ? 'up' : '')}
+      ${posCell('Latent', (p.unrealized_pnl > 0 ? '+' : '') + fmt(p.unrealized_pnl),
+                p.unrealized_pnl > 0 ? 'up' : 'down')}
+      ${posCell('Séances', p.sessions_held + ' / ' + (p.sessions_held + p.sessions_remaining))}
+    </dl>
+
+    <div class="gauge-stop"><i class="${near ? 'near' : ''}" style="width:${done}%"></i></div>
+    <div class="gauge-legend">
+      <span>stop ${fmt(p.stop_level)}</span>
+      <span>${p.still_signaled ? 'toujours signalé' : 'plus signalé'}</span>
+      <span>plus haut ${fmt(p.highest_since_entry)}</span>
+    </div>
+  </article>`;
+}
+
+function holdingFlag(ticker){
+  const held = state.holdings[ticker];
+  if(!held || !held.length){
+    return '<div class="held none">nouveau — pas en portefeuille</div>';
+  }
+  const total = held.reduce((s, h) => s + h.quantity, 0);
+  const since = held
+    .map(h => h.opened_at)
+    .sort()[0];
+  const when = new Date(since + 'T00:00:00')
+    .toLocaleDateString('fr-FR', {month: 'short', year: '2-digit'});
+  const where = held.length > 1
+    ? `${held.length} portefeuilles`
+    : held[0].portfolio_name;
+  return `<div class="held">déjà détenu · ${fmt(total)} titres depuis ${when} · ${where}</div>`;
+}
+
+function renderMyPortfolios(list){
+  state.mine = list;
+  document.getElementById('tabMine').textContent = list.length || '';
+  document.getElementById('mineCount').textContent =
+    list.length ? `${list.length} portefeuille${list.length > 1 ? 's' : ''}` : '';
+  const box = document.getElementById('myPortfolios');
+  if(!list.length){
+    box.innerHTML = '<p class="empty">Aucun portefeuille personnel. ' +
+      'Crée-en un ci-dessus pour suivre tes propres positions.</p>';
+    return;
+  }
+
+  const options = state.quotes
+    .map(q => `<option value="${q.ticker}">${q.ticker} — ${q.name || ''}</option>`)
+    .join('');
+
+  box.innerHTML = list.map(pf => {
+    const d = dir(pf.performance_pct);
+    const positions = pf.positions.length
+      ? pf.positions.map(p => renderPosition(pf, p)).join('')
+      : '<p class="mp-empty">Aucune position ouverte. ' +
+        'Saisis un achat ci-dessus.</p>';
+    const closed = pf.closed_count
+      ? `<div><span>Clôturées</span><b>${pf.closed_count}${
+          pf.win_rate !== null ? ' · ' + pf.win_rate + '% gagnantes' : ''}</b></div>` : '';
+
+    return `<article class="mp">
+      <div class="mp-head">
+        <div>
+          <div class="mp-name">${pf.name}</div>
+          <div class="count">${fmt(pf.initial_capital)} FCFA · ${
+            pf.positions.length} position${pf.positions.length > 1 ? 's' : ''}</div>
+        </div>
+        <div class="mp-perf ${d}">${pct(pf.performance_pct)}</div>
+      </div>
+
+      <div class="mp-stats">
+        <div><span>Investi</span><b>${fmt(pf.market_value)}</b></div>
+        <div><span>Liquidités</span><b>${fmt(pf.cash)}</b></div>
+        <div><span>Latent</span><b>${(pf.unrealized_pnl > 0 ? '+' : '') +
+          fmt(pf.unrealized_pnl)}</b></div>
+        <div><span>Réalisé</span><b>${(pf.realized_pnl > 0 ? '+' : '') +
+          fmt(pf.realized_pnl)}</b></div>
+        ${closed}
+      </div>
+
+      <div class="mp-buy">
+        <div class="mp-form">
+          <div class="field">
+            <label>Titre</label>
+            <select data-buy-ticker="${pf.id}">${options}</select>
+          </div>
+          <div class="field">
+            <label>Quantité</label>
+            <input type="number" data-buy-qty="${pf.id}" value="1" min="1">
+          </div>
+          <div class="field">
+            <label>Prix payé</label>
+            <input type="number" data-buy-price="${pf.id}" step="0.01"
+              placeholder="cours">
+          </div>
+          <button class="btn" data-buy="${pf.id}">Acheter</button>
+        </div>
+        <p class="mp-msg" data-msg="${pf.id}"></p>
+      </div>
+
+      ${positions}
+    </article>`;
+  }).join('');
+
+  // Pre-remplir le prix avec le cours du titre selectionne
+  document.querySelectorAll('[data-buy-ticker]').forEach(sel => {
+    const fill = () => {
+      const q = state.quotes.find(x => x.ticker === sel.value);
+      const input = document.querySelector(`[data-buy-price="${sel.dataset.buyTicker}"]`);
+      if(q && input && !input.dataset.touched) input.value = q.close;
+    };
+    sel.addEventListener('change', fill);
+    fill();
+  });
+  document.querySelectorAll('[data-buy-price]').forEach(i => {
+    i.addEventListener('input', () => { i.dataset.touched = '1'; });
+  });
+}
+
+async function loadMyPortfolios(){
+  try { renderMyPortfolios(await get('/my-portfolio')); }
+  catch(e){ renderMyPortfolios([]); }
+  // Les detentions servent aussi a l'onglet Marche : on les recharge en
+  // meme temps pour que les deux vues restent coherentes.
+  try { state.holdings = await get('/my-portfolio/holdings'); }
+  catch(e){ state.holdings = {}; }
+  if(state.signals.length) renderConvictions(state.signals);
+}
+
+async function post(path, body){
+  const r = await fetch(API + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  if(!r.ok){
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `erreur ${r.status}`);
+  }
+  return r.json();
+}
+
+function showMsg(el, text, ok){
+  el.textContent = text;
+  el.className = 'mp-msg ' + (ok ? 'ok' : 'err');
+  setTimeout(() => { el.textContent = ''; }, 6000);
+}
+
+function renderRules(rules){
+  const box = document.getElementById('tradeRules');
+  if(!rules){ box.innerHTML = ''; return; }
+  const e = rules.entree, s = rules.sortie;
+
+  const ladder = (s.paliers || []).map(p => {
+    const lock = p.gain_verrouille;
+    const cls = lock > 0 ? 'lock up' : 'lock';
+    const txt = lock > 0 ? `+${Math.round(lock*100)} %` : `${Math.round(lock*100)} %`;
+    return `<div class="ladder-row">
+      <span>gain ${p.gain}</span>
+      <b>stop ${Math.round(p.distance*100)} %</b>
+      <span class="${cls}">${txt}</span>
+    </div>`;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="rule">
+      <h4>Quand acheter</h4>
+      <p class="rule-main"><b>${e.execution.quand}</b> — ${e.declencheur}</p>
+      <p class="rule-sub">${e.execution.detail}</p>
+      ${e.quoi_regarder ? `<p class="rule-sub">${e.quoi_regarder}</p>` : ''}
+      <p class="rule-sub">${e.execution.rappel}</p>
+    </div>
+    <div class="rule">
+      <h4>Quand vendre</h4>
+      ${s.declencheurs.map(d =>
+        `<p class="rule-main"><b>${d.titre}</b></p>
+         <p class="rule-sub">${d.detail}</p>`).join('')}
+      <div class="ladder">
+        <div class="ladder-row ladder-head">
+          <span>gain atteint</span><span>distance</span><span>verrouillé</span>
+        </div>
+        ${ladder}
+      </div>
+      <p class="rule-sub" style="margin-top:.5rem">${s.pas_de_cible}</p>
+      <p class="rule-sub">${s.signal_disparu}</p>
+    </div>`;
 }
 
 function renderConvictions(signals){
@@ -543,6 +905,7 @@ function renderConvictions(signals){
       <div class="conv-row"><span>cours</span><b>${fmt(s.entry_price)}</b></div>
       <div class="conv-row"><span>stop</span><b>${fmt(s.stop_loss)}${
         dist!==null ? ' · '+dist.toFixed(0)+' %' : ''}</b></div>
+      ${holdingFlag(s.ticker)}
       ${newsFlag(s.ticker)}
     </button>`;
   }).join('');
@@ -908,7 +1271,57 @@ function drawChart(series){
 }
 
 function closePanel(){ document.getElementById('panel').classList.remove('open'); }
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
+  // --- creation d'un portefeuille ---
+  if(e.target.id === 'npCreate'){
+    const name = document.getElementById('npName').value.trim();
+    const capital = Number(document.getElementById('npCapital').value);
+    const msg = document.getElementById('npMsg');
+    if(name.length < 2){ showMsg(msg, 'Nom trop court.', false); return; }
+    if(!(capital > 0)){ showMsg(msg, 'Capital invalide.', false); return; }
+    try {
+      await post('/my-portfolio', {name, capital});
+      document.getElementById('npName').value = '';
+      showMsg(msg, `Portefeuille « ${name} » créé.`, true);
+      await loadMyPortfolios();
+    } catch(err){ showMsg(msg, err.message, false); }
+    return;
+  }
+
+  // --- achat ---
+  const buyBtn = e.target.closest('[data-buy]');
+  if(buyBtn){
+    const id = buyBtn.dataset.buy;
+    const msg = document.querySelector(`[data-msg="${id}"]`);
+    const ticker = document.querySelector(`[data-buy-ticker="${id}"]`).value;
+    const quantity = Number(document.querySelector(`[data-buy-qty="${id}"]`).value);
+    const price = Number(document.querySelector(`[data-buy-price="${id}"]`).value);
+    if(!(quantity > 0) || !(price > 0)){
+      showMsg(msg, 'Quantité et prix doivent être positifs.', false); return;
+    }
+    try {
+      await post(`/my-portfolio/${id}/buy`, {ticker, quantity, price});
+      showMsg(msg, `${quantity} × ${ticker} à ${fmt(price)} enregistré.`, true);
+      await loadMyPortfolios();
+    } catch(err){ showMsg(msg, err.message, false); }
+    return;
+  }
+
+  // --- vente ---
+  const sellBtn = e.target.closest('[data-sell]');
+  if(sellBtn){
+    const {sell, pf, tk, px} = sellBtn.dataset;
+    const price = prompt(`Prix de vente de ${tk} ?`, px);
+    if(price === null) return;
+    const value = Number(price);
+    if(!(value > 0)) return;
+    try {
+      await post(`/my-portfolio/${pf}/sell/${sell}`, {price: value});
+      await loadMyPortfolios();
+    } catch(err){ alert(err.message); }
+    return;
+  }
+
   const stratBtn = e.target.closest('.strat');
   if(stratBtn){ selectStrategy(stratBtn.dataset.strat); return; }
   if(e.target.closest('.news-row')) return;   // laisser le lien s'ouvrir

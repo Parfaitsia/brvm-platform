@@ -8,7 +8,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import explanations, market, news, portfolio, signals, status, ui
+from app.api import (
+    explanations,
+    manual_portfolio,
+    market,
+    news,
+    portfolio,
+    signals,
+    status,
+    ui,
+)
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import close_db
@@ -70,6 +79,9 @@ def create_app() -> FastAPI:
     app.include_router(explanations.router)
     app.include_router(portfolio.router)
     app.include_router(news.router)
+    # Ecriture en base : ne jamais exposer cette API au-dela de localhost,
+    # elle n'a aucune authentification.
+    app.include_router(manual_portfolio.router)
     app.include_router(status.router)
 
     # Interface web

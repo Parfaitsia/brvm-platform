@@ -15,6 +15,8 @@ import asyncio
 import sys
 from datetime import UTC, date, datetime
 
+from sqlalchemy import text
+
 from app.core.database import close_db, db_session
 from app.core.logging import configure_logging, get_logger
 from app.repositories.prices import PriceRepository
@@ -39,6 +41,10 @@ class SessionNotPublished(RuntimeError):
     """Seance pas encore cotee : le site affiche l'etat d'avant ouverture."""
 
 
+class SessionDuplicate(RuntimeError):
+    """Seance identique a la precedente : jour ferie ou marche ferme."""
+
+
 # Horaires BRVM (source : brvm.org) : pre-ouverture 09h00, seance continue
 # 09h30-15h00, cours de cloture publie a 15h00 avec un differe de 15 min.
 # Avant cloture, le site affiche les cours de reference de la veille avec
@@ -46,6 +52,17 @@ class SessionNotPublished(RuntimeError):
 # duplique la cloture precedente et fausse tous les indicateurs. On exige
 # donc qu'une part minimale des titres ait reellement echange.
 MIN_TRADED_RATIO = 0.20
+
+# Un jour ferie, Sika continue d'afficher les cours de la derniere seance
+# cotee, volumes compris. Le controle MIN_TRADED_RATIO ne le detecte pas :
+# les volumes sont bien reels, ils datent simplement de la veille.
+#
+# Cas vecu le 7 aout 2026, fete de l'independance ivoirienne : le 6 et le 7
+# ont ete enregistres avec exactement le meme volume total (594 933).
+#
+# On compare donc la seance a la precedente : si presque tous les titres
+# ont le meme cours ET le meme volume, ce n'est pas une nouvelle seance.
+MAX_IDENTICAL_RATIO = 0.95
 
 
 async def run(force: bool = False) -> int:
@@ -123,6 +140,52 @@ async def run(force: bool = False) -> int:
             f"La BRVM cloture a 15h00, publication vers 15h15."
         )
 
+    # --- 3ter. Garde-fou seance dupliquee ---
+    async with db_session() as session:
+        previous = (
+            await session.execute(
+                text("""
+                    SELECT c.ticker, p.close_price, p.volume
+                    FROM prices p JOIN companies c ON c.id = p.company_id
+                    WHERE p.trade_date = (
+                        SELECT MAX(trade_date) FROM prices WHERE trade_date < :d
+                    )
+                """),
+                {"d": today},
+            )
+        ).all()
+
+    if previous and not force:
+        before = {
+            r[0]: (float(r[1]), int(r[2] or 0)) for r in previous
+        }
+        comparable = identical = 0
+        for p in final_prices:
+            ref = before.get(p.ticker)
+            if ref is None:
+                continue
+            comparable += 1
+            if (
+                abs(float(p.close_price) - ref[0]) < 1e-6
+                and int(p.volume or 0) == ref[1]
+            ):
+                identical += 1
+
+        if comparable >= 20:
+            ratio = identical / comparable
+            if ratio >= MAX_IDENTICAL_RATIO:
+                logger.warning(
+                    "session_duplicate",
+                    identical=identical, comparable=comparable,
+                    ratio=round(ratio, 3),
+                )
+                raise SessionDuplicate(
+                    f"{identical} titres sur {comparable} ont un cours ET un "
+                    f"volume identiques a la seance precedente ({ratio:.0%}) : "
+                    f"la BRVM etait probablement fermee (jour ferie). "
+                    f"Sika rejoue alors la derniere seance cotee."
+                )
+
     # --- 4. Persistance ---
     async with db_session() as session:
         repo = PriceRepository(session)
@@ -164,6 +227,10 @@ async def main(force: bool) -> None:
         # Le code 1 empeche les etapes suivantes de travailler sur du vide.
         print(f"ATTENDRE : {exc}")
         code = 1
+    except SessionDuplicate as exc:
+        # Jour ferie : rien a enregistrer, ce n'est pas une panne.
+        print(f"IGNORE : {exc}")
+        code = 0
     except NoDataAvailable as exc:
         logger.error("daily_scraping_no_data", reason=str(exc))
         print(f"ECHEC (pas de donnees) : {exc}")

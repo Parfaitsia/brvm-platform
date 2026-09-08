@@ -192,3 +192,69 @@ class NewsOut(BaseModel):
     sentiment_label: str | None = None
     sentiment_score: float | None = None
     is_enriched: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Portefeuilles personnels (saisie manuelle)
+# ---------------------------------------------------------------------------
+class PortfolioCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    capital: float = Field(gt=0, le=1_000_000_000)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class TradeIn(BaseModel):
+    """Un achat ou une vente saisis a la main."""
+
+    ticker: str = Field(default="", max_length=10)
+    quantity: int = Field(default=1, gt=0)
+    price: float = Field(gt=0)
+    trade_date: date | None = None
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class ManualPositionOut(BaseModel):
+    id: int
+    ticker: str
+    name: str | None = None
+    sector: str | None = None
+    opened_at: date
+    quantity: int
+    entry_price: float
+    current_price: float
+    highest_since_entry: float
+    # Stop a cliquet : sa distance se resserre a mesure des gains
+    stop_level: float
+    stop_distance_pct: float      # ecart entre le cours et le stop
+    locked_gain_pct: float        # gain garanti si le stop se declenche
+    gain_pct: float               # gain au plus haut atteint
+    market_value: float
+    unrealized_pnl: float
+    unrealized_pct: float
+    sessions_held: int
+    sessions_remaining: int
+    still_signaled: bool
+    # Strategies signalant encore ce titre a leur derniere emission.
+    # Chacune a son calendrier : le momentum se prononce chaque trimestre,
+    # les Tortues chaque jour.
+    signaled_by: list[str] = Field(default_factory=list)
+    # Deduits des REGLES de la strategie, pas d'une opinion
+    action: str                   # VENDRE / SURVEILLER / CONSERVER
+    action_reason: str
+    notes: str | None = None
+
+
+class ManualPortfolioOut(BaseModel):
+    id: int
+    name: str
+    description: str | None = None
+    initial_capital: float
+    cash: float
+    market_value: float
+    total_value: float
+    performance_pct: float
+    realized_pnl: float
+    unrealized_pnl: float
+    positions: list[ManualPositionOut] = Field(default_factory=list)
+    closed_count: int = 0
+    win_rate: float | None = None

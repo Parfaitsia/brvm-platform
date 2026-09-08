@@ -1,76 +1,81 @@
 @echo off
-REM ============================================================================
-REM Pipeline quotidien BRVM
-REM Lance par la tache planifiee Windows "BRVM Daily Scraping" a 19h
+REM ===========================================================================
+REM  Pipeline quotidien BRVM
 REM
-REM Enchainement : cours -> signaux -> portefeuilles -> actualites ->
-REM                explications -> controle de sante
-REM Chaque etape ne s'execute que si le scraping des cours a reussi.
-REM ============================================================================
+REM  Lance par la tache planifiee Windows "BRVM Daily Scraping".
+REM
+REM  NOTE : la date du journal est obtenue via PowerShell et non wmic.
+REM  wmic a ete retire des versions recentes de Windows 11, ce qui faisait
+REM  echouer le script des la premiere ligne — panne du 28 aout 2026,
+REM  restee invisible car aucun journal n'etait ecrit.
+REM ===========================================================================
 
-set PROJECT_DIR=C:\Users\Parfait\Documents\brvm\brvm-platform-phase-0-1\brvm
-cd /d "%PROJECT_DIR%"
+setlocal
 
-if not exist "logs" mkdir logs
+cd /d "%~dp0"
 
-for /f "tokens=2 delims==" %%a in ('wmic OS Get localdatetime /value') do set datetime=%%a
-set TODAY=%datetime:~0,4%-%datetime:~4,2%-%datetime:~6,2%
-set LOGFILE=logs\daily_scraping_%TODAY%.log
-
-echo [%date% %time%] === Demarrage pipeline === >> "%LOGFILE%"
-
-REM --- Docker actif ? sinon on tente de le lancer ---
-docker ps >nul 2>&1
-if errorlevel 1 (
-    echo [%date% %time%] Docker inactif, demarrage... >> "%LOGFILE%"
-    start "" "C:\Program Files\Docker\Docker\Docker Desktop.exe"
-    timeout /t 90 /nobreak >nul
-)
-
-docker ps >nul 2>&1
-if errorlevel 1 (
-    echo [%date% %time%] ECHEC : Docker indisponible, abandon >> "%LOGFILE%"
+REM --- Date du jour au format AAAA-MM-JJ ---
+for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set TODAY=%%i
+if "%TODAY%"=="" (
+    echo ERREUR : impossible d'obtenir la date. PowerShell est-il disponible ?
     exit /b 1
 )
 
+set LOGDIR=logs
+set LOGFILE=%LOGDIR%\daily_scraping_%TODAY%.log
+if not exist "%LOGDIR%" mkdir "%LOGDIR%"
+
+set PY=.venv\Scripts\python.exe
+if not exist "%PY%" (
+    echo ERREUR : environnement virtuel introuvable ^(%PY%^)
+    exit /b 1
+)
+
+echo [%date% %time%] === Demarrage pipeline === >> "%LOGFILE%"
+
+REM --- Conteneurs ---
 echo [%date% %time%] Demarrage conteneurs... >> "%LOGFILE%"
 docker compose up -d postgres redis >> "%LOGFILE%" 2>&1
-timeout /t 20 /nobreak >nul
+timeout /t 20 /nobreak > nul
 
-call ".venv\Scripts\activate.bat"
-
-REM --- ETAPE 1 : cours du jour ---
+REM --- 1. Scraping des cours ---
 echo [%date% %time%] --- Scraping des cours --- >> "%LOGFILE%"
-python scripts\run_daily_scraping.py >> "%LOGFILE%" 2>&1
+"%PY%" scripts\run_daily_scraping.py >> "%LOGFILE%" 2>&1
+set SCRAPE_CODE=%ERRORLEVEL%
 
-if errorlevel 1 (
+if %SCRAPE_CODE% NEQ 0 (
     echo [%date% %time%] Scraping en echec : etapes suivantes ignorees >> "%LOGFILE%"
     goto :sante
 )
 
-REM --- ETAPE 2 : predictions et signaux ---
+REM --- 2. Signaux du modele ---
 echo [%date% %time%] --- Generation des signaux --- >> "%LOGFILE%"
-python scripts\generate_signals.py >> "%LOGFILE%" 2>&1
+"%PY%" scripts\generate_signals.py >> "%LOGFILE%" 2>&1
 
-REM --- ETAPE 3 : portefeuilles papier ---
+REM --- 3. Signaux des strategies de comparaison ---
+echo [%date% %time%] --- Signaux des strategies alternatives --- >> "%LOGFILE%"
+"%PY%" scripts\generate_alt_signals.py >> "%LOGFILE%" 2>&1
+
+REM --- 4. Portefeuilles papier ---
 echo [%date% %time%] --- Portefeuilles papier --- >> "%LOGFILE%"
-python scripts\run_paper_portfolio.py --all >> "%LOGFILE%" 2>&1
+"%PY%" scripts\run_paper_portfolio.py --all >> "%LOGFILE%" 2>&1
 
-REM --- ETAPE 4 : actualites et communiques ---
-REM Le resume consomme le quota Groq (100 000 jetons/jour, ~2 250 par
-REM resume). La limite de 10 laisse une large marge.
-echo [%date% %time%] --- Actualites --- >> "%LOGFILE%"
-python scripts\collect_news.py >> "%LOGFILE%" 2>&1
-python scripts\enrich_news.py --limit 30 >> "%LOGFILE%" 2>&1
+REM --- 5. Actualites ---
+echo [%date% %time%] --- Collecte des actualites --- >> "%LOGFILE%"
+"%PY%" scripts\collect_news.py >> "%LOGFILE%" 2>&1
+REM Modele local : aucun quota, la limite peut etre large
+"%PY%" scripts\enrich_news.py --limit 30 >> "%LOGFILE%" 2>&1
 
-REM --- ETAPE 5 : explication des mouvements ---
+REM --- 6. Explication des mouvements ---
 echo [%date% %time%] --- Explication des mouvements --- >> "%LOGFILE%"
-python scripts\explain_movements.py >> "%LOGFILE%" 2>&1
+"%PY%" scripts\explain_movements.py >> "%LOGFILE%" 2>&1
 
-REM --- ETAPE 6 : controle de sante ---
+REM --- 7. Controle de sante (toujours execute) ---
 :sante
 echo [%date% %time%] --- Controle de sante --- >> "%LOGFILE%"
-python scripts\health_check.py >> "%LOGFILE%" 2>&1
+"%PY%" scripts\health_check.py >> "%LOGFILE%" 2>&1
 
 echo [%date% %time%] === Fin pipeline === >> "%LOGFILE%"
-call deactivate
+
+endlocal
+exit /b 0

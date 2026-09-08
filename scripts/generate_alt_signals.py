@@ -142,7 +142,12 @@ async def main(report_only: bool) -> None:
                 .sort_values("p_up", ascending=False)
             )
 
-        rythme = ("continu" if validity <= 7
+        # Le rythme decrit la frequence d'EMISSION, pas la duree de
+        # validite : le swing emet en continu mais ses signaux restent
+        # valides deux semaines, car il en produit neuf fois moins que
+        # les Tortues.
+        continu = key in ("tortues", "swing")
+        rythme = (f"emission continue, validite {validity} j" if continu
                   else f"revision trimestrielle, validite {validity} j")
         print(f"\n  {conf['label']}  [{rythme}]")
         if fresh.empty:

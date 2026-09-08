@@ -13,6 +13,7 @@ Usage :
 
 import argparse
 import asyncio
+import re
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -29,6 +30,9 @@ ALERT_FILE = Path("logs/HEALTH_ALERT.txt")
 # Trace du dernier courriel envoye : evite de notifier le meme incident
 # tous les jours tant qu'il n'est pas resolu.
 NOTIFIED_FILE = Path("logs/.last_alert_sent")
+# Heure de la tache planifiee Windows. Avant cette heure, l'absence de
+# journal est normale.
+TASK_HOUR = 16
 
 # Seuils
 MAX_DAYS_WITHOUT_DATA = 4      # week-end + 1 ferie tolere
@@ -98,6 +102,88 @@ async def collect(session) -> dict:
         "ohlc_errors": ohlc_errors,
         "bad_prices": bad_prices,
     }
+
+
+def check_today_log(last_price_date=None) -> tuple[bool, str, str] | None:
+    """Verifie que le scraping du jour n'a pas echoue.
+
+    Les autres controles regardent l'ETAT de la base : ils tolerent quatre
+    jours sans nouvelle donnee pour absorber les week-ends. Un echec de
+    scraping passe donc inapercu le jour meme — c'est arrive le 11 aout
+    2026, quand les deux sources sont tombees et que le controle affichait
+    "tout est vert".
+
+    On lit donc directement le journal du jour.
+    """
+    today = date.today()
+    log = Path(f"logs/daily_scraping_{today:%Y-%m-%d}.log")
+
+    if not log.exists():
+        # Journal absent. Le week-end c'est normal : la tache s'arrete
+        # avant d'ecrire quoi que ce soit. Un jour ouvre, cela signifie
+        # que la tache planifiee ne s'est PAS lancee — machine eteinte,
+        # en veille, ou session fermee.
+        #
+        # C'est arrive le 14 aout 2026 sans qu'aucune alerte ne parte :
+        # le controle ne concluait rien en l'absence de journal.
+        if today.weekday() >= 5:
+            return None
+        # Avant l'heure de la tache planifiee, l'absence est normale
+        if datetime.now().hour < TASK_HOUR:
+            return None
+        return (
+            False, "Tache planifiee",
+            f"aucun journal pour aujourd'hui : la tache de {TASK_HOUR}h "
+            f"ne s'est pas lancee (machine eteinte ou en veille ?)",
+        )
+
+    try:
+        content = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    # Un echec rattrape a la main ne doit plus etre signale : si la base
+    # contient les prix du jour, le probleme est resolu quelle que soit la
+    # facon dont ils y sont arrives.
+    rattrape = last_price_date is not None and last_price_date >= date.today()
+
+    if "ECHEC (pas de donnees)" in content:
+        if rattrape:
+            return (
+                True, "Scraping du jour",
+                "echec automatique, mais donnees du jour presentes (rattrape)",
+            )
+        return (
+            False, "Scraping du jour",
+            "les deux sources ont echoue (BRVM et Sika injoignables)",
+        )
+    if "ECHEC :" in content:
+        if rattrape:
+            return (
+                True, "Scraping du jour",
+                "echec automatique, mais donnees du jour presentes (rattrape)",
+            )
+        m = re.search(r"ECHEC : (.+)", content)
+        detail = m.group(1)[:90] if m else "erreur inconnue"
+        return (False, "Scraping du jour", detail)
+    if "IGNORE :" in content:
+        # Week-end ou jour ferie : comportement normal
+        return (True, "Scraping du jour", "jour non ouvre, rien a scraper")
+    if "persistes" in content:
+        m = re.search(r"OK : (\d+) prix persistes", content)
+        n = m.group(1) if m else "?"
+        return (True, "Scraping du jour", f"{n} prix enregistres")
+    if "Demarrage pipeline" in content and "Fin pipeline" not in content:
+        if rattrape:
+            return (
+                True, "Scraping du jour",
+                "pipeline interrompu, mais donnees du jour presentes (rattrape)",
+            )
+        return (
+            False, "Scraping du jour",
+            "pipeline interrompu avant la fin (veille, session fermee ?)",
+        )
+    return None
 
 
 def evaluate(d: dict) -> list[tuple[bool, str, str]]:
@@ -174,6 +260,13 @@ async def main() -> None:
     else:
         checks = evaluate(data)
 
+    # Ce controle ne depend pas de la base : il lit le journal du jour.
+    log_check = check_today_log(
+        data.get("last_price_date") if db_error is None else None
+    )
+    if log_check is not None:
+        checks.insert(0, log_check)
+
     failed = [c for c in checks if not c[0]]
 
     print(f"\n{'='*64}")
@@ -208,6 +301,20 @@ async def main() -> None:
                 "",
                 "Aucun autre controle n'a pu etre effectue : sans base de",
                 "donnees, l'etat du pipeline est inconnu.",
+            ]
+        elif any(label == "Tache planifiee" for _, label, _ in failed):
+            lines += [
+                "",
+                "Pistes :",
+                "  1. Le PC etait-il allume et hors veille a l'heure prevue ?",
+                "  2. Planificateur de taches > BRVM Daily Scraping >",
+                "     onglet Historique : la tache a-t-elle ete declenchee ?",
+                "  3. Onglet Conditions : cocher 'Sortir l'ordinateur de",
+                "     veille pour executer cette tache'.",
+                "  4. Onglet Parametres : cocher 'Executer des que possible",
+                "     apres un demarrage planifie manque'.",
+                "  5. Rattrapage : python -m app.scrapers.sika_history",
+                "     --start AAAA-MM --end AAAA-MM",
             ]
         else:
             lines += [
@@ -267,7 +374,7 @@ async def main() -> None:
                     f"Le controle de sante du "
                     f"{datetime.now():%Y-%m-%d %H:%M} est entierement vert.\n\n"
                     f"Base : {data.get('total_prices', 0):,} prix au total.\n"
-                    f"Derniere seance : {data.get('last_trade_date', '?')}.",
+                    f"Derniere seance : {data.get('last_price_date', '?')}.",
                 )
     else:
         print("\n  Tout est vert.")
